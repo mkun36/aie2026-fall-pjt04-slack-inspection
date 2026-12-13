@@ -794,3 +794,87 @@ def test_recording_bedrock_client_records_usage(monkeypatch):
     assert harness._calls()[0]["model"] == "amazon.nova-lite-v1:0"
     assert harness._calls()[0]["in"] == 120
     assert harness._calls()[0]["out"] == 15
+def test_bedrock_rejects_invalid_decision(
+    tmp_articles_file, mock_openai_client
+):
+    bedrock = MagicMock()
+    bedrock.converse.return_value = {
+        "output": {"message": {"content": [
+            {"text": json.dumps({
+                "decision": "unknown",
+                "article_id": None,
+                "reason": "判定不能",
+            })}
+        ]}}
+    }
+    detector = ViolationDetector(
+        openai_client=mock_openai_client,
+        judge_model="gpt-4o-mini",
+        articles_path=tmp_articles_file,
+        detection_mode="bedrock",
+        bedrock_client=bedrock,
+        bedrock_model_id="amazon.nova-lite-v1:0",
+    )
+
+    result = detector.detect("テスト投稿")
+
+    assert result.reason.startswith("LLM判定エラー")
+    assert result.confidence == 0.0
+
+@pytest.mark.parametrize("article_id", ["invalid-id", None])
+def test_bedrock_rejects_invalid_article_id(
+    tmp_articles_file, mock_openai_client, article_id
+):
+    bedrock = MagicMock()
+    bedrock.converse.return_value = {
+        "output": {"message": {"content": [{
+            "text": json.dumps({
+                "decision": "warn",
+                "article_id": article_id,
+                "reason": "違反の疑い",
+            })
+        }]}}
+    }
+
+    detector = ViolationDetector(
+        openai_client=mock_openai_client,
+        judge_model="gpt-4o-mini",
+        articles_path=tmp_articles_file,
+        detection_mode="bedrock",
+        bedrock_client=bedrock,
+        bedrock_model_id="amazon.nova-lite-v1:0",
+    )
+
+    result = detector.detect("テスト投稿")
+
+    assert result.reason.startswith("LLM判定エラー")
+    assert result.confidence == 0.0
+
+@pytest.mark.parametrize("reason", ["", "   ", None])
+def test_bedrock_rejects_empty_reason(
+    tmp_articles_file, mock_openai_client, reason
+):
+    bedrock = MagicMock()
+    bedrock.converse.return_value = {
+        "output": {"message": {"content": [{
+            "text": json.dumps({
+                "decision": "safe",
+                "article_id": None,
+                "reason": reason,
+            })
+        }]}}
+    }
+
+    detector = ViolationDetector(
+        openai_client=mock_openai_client,
+        judge_model="gpt-4o-mini",
+        articles_path=tmp_articles_file,
+        detection_mode="bedrock",
+        bedrock_client=bedrock,
+        bedrock_model_id="amazon.nova-lite-v1:0",
+    )
+
+    result = detector.detect("テスト投稿")
+
+    assert result.reason.startswith("LLM判定エラー")
+    assert result.confidence == 0.0
