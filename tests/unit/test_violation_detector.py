@@ -701,3 +701,96 @@ def test_choose_article_empty_candidates_raises_value_error(
         detector._choose_article("テスト投稿", [])
 
     mock_openai_client.chat.completions.create.assert_not_called()
+
+def test_bedrock_mode_uses_bedrock_judge(
+    mocker, tmp_articles_file, mock_openai_client
+):
+    bedrock_client = MagicMock()
+    detector = ViolationDetector(
+        openai_client=mock_openai_client,
+        judge_model="gpt-4o-mini",
+        articles_path=tmp_articles_file,
+        detection_mode="bedrock",
+        bedrock_client=bedrock_client,
+        bedrock_model_id="amazon.nova-lite-v1:0",
+    )
+    judge = mocker.patch.object(
+        detector,
+        "_judge_by_bedrock",
+        return_value={
+            "is_violation": False,
+            "confidence": 0.2,
+            "article_id": None,
+            "reason": "問題なし",
+        },
+        create=True,
+    )
+
+    result = detector.detect("安全な投稿")
+
+    judge.assert_called_once()
+    assert result.is_violation is False
+    assert result.method == "Bedrock"
+
+def test_bedrock_judge_parses_warn_response(
+    tmp_articles_file, mock_openai_client
+):
+    bedrock_client = MagicMock()
+    bedrock_client.converse.return_value = {
+        "output": {
+            "message": {
+                "content": [{
+                    "text": json.dumps({
+                        "decision": "warn",
+                        "article_id": "course-8-iv",
+                        "reason": "講義資料の転載",
+                    })
+                }]
+            }
+        }
+    }
+    detector = ViolationDetector(
+        openai_client=mock_openai_client,
+        judge_model="gpt-4o-mini",
+        articles_path=tmp_articles_file,
+        detection_mode="bedrock",
+        bedrock_client=bedrock_client,
+        bedrock_model_id="amazon.nova-lite-v1:0",
+    )
+
+    result = detector.detect("講義資料を転載します")
+
+    assert result.is_violation is True
+    assert result.method == "Bedrock"
+    assert result.article_id == "course-8-iv"
+    assert result.category == "知的財産"
+    assert "講義資料の転載" in result.reason
+    bedrock_client.converse.assert_called_once()
+
+def test_recording_bedrock_client_records_usage(monkeypatch):
+    import importlib.util
+    from pathlib import Path
+
+    path = Path("evals/promptfoo/harness.py")
+    spec = importlib.util.spec_from_file_location("promptfoo_harness", path)
+    harness = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(harness)
+
+    real = MagicMock()
+    real.converse.return_value = {
+        "output": {"message": {"content": [{"text": "{}"}]}},
+        "usage": {
+            "inputTokens": 120,
+            "outputTokens": 15,
+        },
+    }
+    harness._tl.calls = []
+    client = harness.RecordingBedrockClient(real)
+
+    result = client.converse(modelId="amazon.nova-lite-v1:0")
+
+    assert result == real.converse.return_value
+    assert harness._calls()[0]["api"] == "bedrock"
+    assert harness._calls()[0]["model"] == "amazon.nova-lite-v1:0"
+    assert harness._calls()[0]["in"] == 120
+    assert harness._calls()[0]["out"] == 15

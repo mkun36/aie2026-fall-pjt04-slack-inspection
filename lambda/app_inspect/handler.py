@@ -1,5 +1,6 @@
 import base64
 import json
+import boto3
 from typing import Any, Callable
 
 from openai import OpenAI
@@ -64,16 +65,26 @@ def _build_moderation_executor(
             except Exception as e:
                 log_error(context, action="fetch_local_rules", error=e)
 
+            log_info(context, action="info_text", text=text[:20])
+
+        if cfg.detection_mode == "bedrock":
+            bedrock_client = boto3.client("bedrock-runtime")
+            result = run_moderation(
+                None,
+                cfg.openai_model,
+                text,
+                extra_articles=extra_articles,
+                bedrock_client=bedrock_client,
+                bedrock_model_id=cfg.bedrock_model_id,
+            )
+        else:
             openai_client = OpenAI(api_key=cfg.openai_api_key)
-            log_info(context, action="info_text", text=text[:20]) # 違反対象のメッセージ最初の20文字を記録
-            
             result = run_moderation(
                 openai_client,
                 cfg.openai_model,
                 text,
                 extra_articles=extra_articles,
             )
-
         emit_metric(context, "InferenceLatencyMs", inference_timer.ms(), unit="Milliseconds")
         return result
 

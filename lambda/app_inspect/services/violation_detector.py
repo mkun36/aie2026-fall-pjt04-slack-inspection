@@ -116,15 +116,19 @@ class ViolationDetector:
         judge_model: str,
         articles_path: Optional[str] = None,
         detection_mode: Optional[str] = None,
+        bedrock_client=None,
+        bedrock_model_id: Optional[str] = None,
     ):
         self.client = openai_client
         self.judge_model = judge_model
+        self.bedrock_client = bedrock_client
+        self.bedrock_model_id = bedrock_model_id
 
         mode_raw = detection_mode if detection_mode is not None else os.environ.get("DETECTION_MODE")
         mode = mode_raw.strip().lower() if mode_raw else ""
         if not mode:
             mode = "auto"
-        elif mode not in ("auto", "llm_score", "decisions", "luna"):
+        elif mode not in ("auto", "llm_score", "decisions", "luna", "bedrock"):
             logger.warning("Unknown detection mode '%s', falling back to 'auto'", mode_raw)
             mode = "auto"
 
@@ -178,6 +182,9 @@ class ViolationDetector:
                 logger.warning("Decisions API failed, falling back to chat completions: %s", e)
                 result = self._judge_by_chat_pipeline(text, articles)
                 method = "LLM-fallback"
+        elif self.detection_mode == "bedrock":
+            result = self._judge_by_bedrock(text, articles)
+            method = "Bedrock"
         elif self.detection_mode == "luna":
             result = self._judge_by_chat_pipeline(text, articles)
             method = "Luna"
@@ -230,6 +237,60 @@ class ViolationDetector:
             s = self._article_id_by_title[s]
 
         return s
+
+    def _judge_by_bedrock(self, text: str, articles: list) -> dict:
+        if self.bedrock_client is None:
+            raise ValueError("bedrock_client is required")
+        if not self.bedrock_model_id:
+            raise ValueError("bedrock_model_id is required")
+
+        article_ids = [a["id"] for a in articles]
+        articles_text = _articles_text(articles)
+        prompt = (
+            "投稿が規約違反か判定してください。\n"
+            f"規約:\n{articles_text}\n\n"
+            f"投稿:\n{text}\n\n"
+            "JSONのみを返してください。形式: "
+            '{"decision":"warn または safe","article_id":"規約IDまたはnull",'
+            '"reason":"判定理由"}'
+        )
+
+        try:
+            resp = self.bedrock_client.converse(
+                modelId=self.bedrock_model_id,
+                messages=[{
+                    "role": "user",
+                    "content": [{"text": prompt}],
+                }],
+                inferenceConfig={
+                    "temperature": 0,
+                    "maxTokens": 512,
+                },
+            )
+            content = resp["output"]["message"]["content"][0]["text"].strip()
+            if content.startswith("```"):
+                content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content).strip()
+            data = json.loads(content)
+
+            is_warn = data.get("decision") == "warn"
+            article_id = data.get("article_id") if is_warn else None
+            if article_id not in article_ids:
+                article_id = None
+
+            return {
+                "is_violation": is_warn,
+                "confidence": 0.8 if is_warn else 0.2,
+                "article_id": article_id,
+                "reason": f"[bedrock] {data.get('reason', '')}",
+            }
+        except Exception as e:
+            return {
+                "is_violation": False,
+                "confidence": 0.0,
+                "article_id": None,
+                "category": None,
+                "reason": f"LLM判定エラー: {e}",
+            }
 
     def _judge_by_llm(self, text: str, articles: list) -> dict:
         articles_text = _articles_text(articles)

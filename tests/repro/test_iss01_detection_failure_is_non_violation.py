@@ -142,3 +142,31 @@ def test_moderation_executor_detection_failure_emits_latency_only_and_no_error_l
     call_metric_name = mock_emit_metric.call_args[0][1]
     assert call_metric_name == "InferenceLatencyMs"
     mock_log_error.assert_not_called()
+
+
+def test_moderation_executor_uses_bedrock(mocker):
+    mock_boto3 = mocker.patch("app_inspect.handler.boto3.client")
+    bedrock_client = mock_boto3.return_value
+    mock_run = mocker.patch("app_inspect.handler.run_moderation")
+    mock_run.return_value = MagicMock()
+
+    cfg = MagicMock()
+    cfg.use_mock_openai = False
+    cfg.detection_mode = "bedrock"
+    cfg.openai_model = "gpt-4o-mini"
+    cfg.bedrock_model_id = "amazon.nova-lite-v1:0"
+
+    notion = MagicMock()
+    notion.query_workspace_page_id.return_value = None
+    context = build_context({}, None, "app_inspect")
+
+    moderate = _build_moderation_executor(
+        context, cfg, notion, team_id="T_TEST"
+    )
+    moderate("テスト投稿")
+
+    mock_boto3.assert_called_once_with("bedrock-runtime")
+    args = mock_run.call_args
+    assert args.args[:3] == (None, "gpt-4o-mini", "テスト投稿")
+    assert args.kwargs["bedrock_client"] is bedrock_client
+    assert args.kwargs["bedrock_model_id"] == "amazon.nova-lite-v1:0"

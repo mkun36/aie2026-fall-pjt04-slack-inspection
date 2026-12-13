@@ -4,6 +4,7 @@ CloudShell から `aws lambda invoke` で起動する。
 詳細: AIE09BOT_experiments/docs/batch_scan_plan.md
 """
 import time
+import boto3
 from typing import Any, Optional
 from slack_sdk import WebClient
 from openai import OpenAI
@@ -35,7 +36,13 @@ def lambda_handler(event: dict, context: Any) -> dict:
 
         cfg = load_config(team_id)
         slack = WebClient(token=cfg.slack_bot_token)
-        openai_client = None if cfg.use_mock_openai else OpenAI(api_key=cfg.openai_api_key)
+        openai_client = None
+        bedrock_client = None
+        if not cfg.use_mock_openai:
+            if cfg.detection_mode == "bedrock":
+                bedrock_client = boto3.client("bedrock-runtime")
+            else:
+                openai_client = OpenAI(api_key=cfg.openai_api_key)
         notion = NotionClient(cfg.notion_api_key, cfg.notion_db_id, cfg.notion_articles_db_id) if not dry_run else None
 
         scanned = 0
@@ -54,7 +61,7 @@ def lambda_handler(event: dict, context: Any) -> dict:
             if not text:
                 continue
 
-            result = _moderate(cfg, openai_client, text)
+            result = _moderate(cfg, openai_client, text, bedrock_client)
             if not result.is_violation:
                 continue
 
@@ -102,7 +109,7 @@ def lambda_handler(event: dict, context: Any) -> dict:
         return _error(str(e))
 
 
-def _moderate(cfg, openai_client, text: str) -> ModerationResult:
+def _moderate(cfg, openai_client, text: str, bedrock_client=None) -> ModerationResult:
     if cfg.use_mock_openai:
         is_mock = "違反" in text
         return ModerationResult(
@@ -115,11 +122,20 @@ def _moderate(cfg, openai_client, text: str) -> ModerationResult:
             article_id="mock_article_123",
             method="バッチLLM",
         )
-    result = run_moderation(
-        openai_client,
-        cfg.openai_model,
-        text,
-    )
+    if cfg.detection_mode == "bedrock":
+        result = run_moderation(
+            None,
+            cfg.openai_model,
+            text,
+            bedrock_client=bedrock_client,
+            bedrock_model_id=cfg.bedrock_model_id,
+        )
+    else:
+        result = run_moderation(
+            openai_client,
+            cfg.openai_model,
+            text,
+        )
     if result.is_violation:
         result = ModerationResult(
             is_violation=result.is_violation,

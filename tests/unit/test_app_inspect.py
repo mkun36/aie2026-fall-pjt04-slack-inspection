@@ -324,3 +324,32 @@ def test_edit_existing_violation_to_clean_closes_violation(
     assert kwargs["channel"] == "C_ADMIN"
     assert kwargs["thread_ts"] == "1700009999.000100"
     assert "対応終了" in kwargs["text"]
+def test_run_moderation_passes_bedrock_settings(mocker):
+    client = MagicMock()
+    bedrock_client = MagicMock()
+    detector = mocker.patch(
+        "app_inspect.services.moderation.ViolationDetector"
+    )
+    detector.return_value.detect.return_value = MagicMock(
+        is_violation=False,
+        confidence=0.2,
+        category=None,
+        reason="ok",
+        article_id=None,
+        method="Bedrock",
+    )
+
+    run_moderation(
+        client=client,
+        model="gpt-4o-mini",
+        message_text="hello",
+        bedrock_client=bedrock_client,
+        bedrock_model_id="amazon.nova-lite-v1:0",
+    )
+
+    detector.assert_called_once_with(
+        openai_client=client,
+        judge_model="gpt-4o-mini",
+        bedrock_client=bedrock_client,
+        bedrock_model_id="amazon.nova-lite-v1:0",
+    )
