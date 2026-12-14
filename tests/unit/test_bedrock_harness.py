@@ -1,6 +1,7 @@
 import importlib.util
 from pathlib import Path
 from unittest.mock import MagicMock
+import pytest
 
 
 def test_daily_token_limit_stops_retry(mocker):
@@ -21,3 +22,43 @@ def test_daily_token_limit_stops_retry(mocker):
     assert result["attempts"] == 1
     assert result["is_violation"] is None
     detector.return_value.detect.assert_called_once()
+
+
+def test_nova_lite_cost():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "harness_cost", "evals/promptfoo/harness.py"
+    )
+    harness = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(harness)
+
+    calls = [{
+        "api": "bedrock",
+        "model": "amazon.nova-lite-v1:0",
+        "in": 2000,
+        "cached": 0,
+        "out": 200,
+    }]
+
+    assert harness.cost_of(calls) == pytest.approx(0.000168)
+
+
+def test_nova_lite_cached_cost():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "harness_cached", "evals/promptfoo/harness.py"
+    )
+    harness = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(harness)
+
+    calls = [{
+        "api": "bedrock",
+        "model": "amazon.nova-lite-v1:0",
+        "in": 2000,
+        "cached": 1000,
+        "out": 200,
+    }]
+
+    assert harness.cost_of(calls) == pytest.approx(0.000123)

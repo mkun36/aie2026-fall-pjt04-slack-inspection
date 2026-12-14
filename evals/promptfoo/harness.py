@@ -41,6 +41,9 @@ MAX_TRANSIENT_RETRIES = 3
 
 # USD / 100 万トークン（docs/research/20261013_detection_model_migration.md の 6.2）
 PRICES = {
+    ("bedrock", "amazon.nova-lite-v1:0"): {
+        "in": 0.06, "cached": 0.015, "out": 0.24,
+    },
     ("decisions", "gpt-6-luna"): {"in": 0.10, "cached": 0.10, "out": 0.0},
     ("chat", "gpt-6-luna"): {"in": 0.10, "cached": 0.01, "out": 0.50},
     ("chat", "gpt-4o-mini"): {"in": 0.15, "cached": 0.075, "out": 0.60},
