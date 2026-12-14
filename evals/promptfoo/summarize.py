@@ -44,6 +44,32 @@ def load_runs(paths: list[Path]) -> list[dict[str, dict]]:
     return [by_run[k] for k in sorted(by_run)]
 
 
+def load_expected_ids(path: Path) -> set[str]:
+    import yaml
+    cases = yaml.safe_load(path.read_text(encoding="utf-8"))
+    ids = [case["vars"]["id"] for case in cases]
+    if len(ids) != len(set(ids)):
+        raise ValueError("Duplicate IDs in reference dataset")
+    return set(ids)
+
+
+def validate_run(
+    run: dict, expected_count: int = 354,
+    expected_ids: set | None = None,
+) -> None:
+    actual = len(run)
+    if actual != expected_count:
+        raise ValueError(
+            f"Incomplete evaluation: {actual}/{expected_count} cases"
+        )
+    if expected_ids is not None and set(run) != expected_ids:
+        missing = expected_ids - set(run)
+        extra = set(run) - expected_ids
+        raise ValueError(
+            f"Evaluation ID mismatch: missing={len(missing)}, extra={len(extra)}"
+        )
+
+
 def ratio(a: int, b: int) -> str:
     return f"{a / b:.3f}" if b else "—"
 
@@ -82,6 +108,13 @@ def main() -> int:
     ap.add_argument("--csv", type=Path, help="言語別の表を CSV にも書く")
     a = ap.parse_args()
     runs = load_runs(a.results)
+    if not runs:
+        raise ValueError("Incomplete evaluation: 0/354 cases")
+    expected_ids = load_expected_ids(
+        Path(__file__).parent / "datasets/testcases.yaml"
+    )
+    for run in runs:
+        validate_run(run, expected_ids=expected_ids)
     first = runs[0]
     st = confusion(first)
 
