@@ -67,7 +67,7 @@ def _build_moderation_executor(
 
             log_info(context, action="info_text", text=text[:20])
 
-        if cfg.detection_mode == "bedrock":
+        if cfg.detection_mode in ("bedrock", "bedrock_guided"):
             bedrock_client = boto3.client("bedrock-runtime")
             result = run_moderation(
                 None,

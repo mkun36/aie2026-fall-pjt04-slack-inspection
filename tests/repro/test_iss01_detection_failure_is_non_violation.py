@@ -144,7 +144,8 @@ def test_moderation_executor_detection_failure_emits_latency_only_and_no_error_l
     mock_log_error.assert_not_called()
 
 
-def test_moderation_executor_uses_bedrock(mocker):
+@pytest.mark.parametrize("mode", ["bedrock", "bedrock_guided"])
+def test_moderation_executor_uses_bedrock(mocker, mode):
     mock_boto3 = mocker.patch("app_inspect.handler.boto3.client")
     bedrock_client = mock_boto3.return_value
     mock_run = mocker.patch("app_inspect.handler.run_moderation")
@@ -152,7 +153,7 @@ def test_moderation_executor_uses_bedrock(mocker):
 
     cfg = MagicMock()
     cfg.use_mock_openai = False
-    cfg.detection_mode = "bedrock"
+    cfg.detection_mode = mode
     cfg.openai_model = "gpt-4o-mini"
     cfg.bedrock_model_id = "amazon.nova-lite-v1:0"
 
