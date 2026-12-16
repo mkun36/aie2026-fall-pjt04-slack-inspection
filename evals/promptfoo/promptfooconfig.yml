@@ -6,8 +6,8 @@ providers:
   - id: file://provider.py
     label: bedrock
     config:
-      mode: decisions   # decisions（新方式）／luna（予備経路だけ）／llm_score（旧方式）
-      # model: gpt-6-luna   # 省略時は mode ごとの既定
+      mode: bedrock
+      model: amazon.nova-lite-v1:0
       workers: 1         # 同時に判定する数。スロットリングが出たら下げる
       # prompts_from_head: true   # プロンプトを git の HEAD の版から読む（既定は作業ツリーの版）
 
