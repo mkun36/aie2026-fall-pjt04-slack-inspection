@@ -878,3 +878,39 @@ def test_bedrock_rejects_empty_reason(
 
     assert result.reason.startswith("LLM判定エラー")
     assert result.confidence == 0.0
+
+
+def test_bedrock_guided_uses_policy_prompt(
+    mocker, tmp_articles_file, mock_openai_client
+):
+    detector = ViolationDetector(
+        openai_client=mock_openai_client,
+        judge_model="gpt-4o-mini",
+        articles_path=tmp_articles_file,
+        detection_mode="bedrock_guided",
+        bedrock_client=MagicMock(),
+        bedrock_model_id="amazon.nova-lite-v1:0",
+    )
+
+    judge = mocker.patch.object(
+        detector,
+        "_judge_by_bedrock",
+        return_value={
+            "is_violation": False,
+            "confidence": 0.2,
+            "article_id": None,
+            "reason": "問題なし",
+        },
+    )
+
+    result = detector.detect("安全なテスト投稿")
+
+    assert result.method == "Bedrock-guided"
+    judge.assert_called_once()
+
+    prompt = judge.call_args.kwargs["prompt_override"]
+    assert "安全なテスト投稿" in prompt
+    assert "どの言語でも同じ基準" in prompt
+    assert "条文の選び方" in prompt
+    assert "{{articles_text}}" not in prompt
+    assert "(input の投稿)" not in prompt

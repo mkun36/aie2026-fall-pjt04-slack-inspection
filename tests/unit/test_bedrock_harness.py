@@ -62,3 +62,38 @@ def test_nova_lite_cached_cost():
     }]
 
     assert harness.cost_of(calls) == pytest.approx(0.000123)
+
+
+def test_guided_mode_uses_bedrock_client(mocker):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "harness_guided", "evals/promptfoo/harness.py"
+    )
+    harness = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(harness)
+
+    client = MagicMock()
+    mocker.patch.object(
+        harness, "get_bedrock_client", return_value=client
+    )
+    get_openai = mocker.patch.object(harness, "get_client")
+    detector = mocker.patch.object(harness.vd, "ViolationDetector")
+    detector.return_value.detect.return_value = MagicMock(
+        is_violation=False,
+        article_id=None,
+        confidence=0.2,
+        method="Bedrock-guided",
+        reason="問題なし",
+    )
+
+    result = harness.detect(
+        "安全なテスト投稿", mode="bedrock_guided", retries=0
+    )
+
+    assert result["error"] is None
+    assert result["method"] == "Bedrock-guided"
+    get_openai.assert_not_called()
+    assert detector.call_args.kwargs["detection_mode"] == "bedrock_guided"
+    assert detector.call_args.kwargs["bedrock_client"] is client
+    assert detector.call_args.kwargs["bedrock_model_id"] == "amazon.nova-lite-v1:0"

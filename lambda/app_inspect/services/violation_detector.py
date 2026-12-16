@@ -128,7 +128,7 @@ class ViolationDetector:
         mode = mode_raw.strip().lower() if mode_raw else ""
         if not mode:
             mode = "auto"
-        elif mode not in ("auto", "llm_score", "decisions", "luna", "bedrock"):
+        elif mode not in ("auto", "llm_score", "decisions", "luna", "bedrock", "bedrock_guided"):
             logger.warning("Unknown detection mode '%s', falling back to 'auto'", mode_raw)
             mode = "auto"
 
@@ -185,6 +185,9 @@ class ViolationDetector:
         elif self.detection_mode == "bedrock":
             result = self._judge_by_bedrock(text, articles)
             method = "Bedrock"
+        elif self.detection_mode == "bedrock_guided":
+            result = self._judge_by_bedrock_guided(text, articles)
+            method = "Bedrock-guided"
         elif self.detection_mode == "luna":
             result = self._judge_by_chat_pipeline(text, articles)
             method = "Luna"
@@ -238,7 +241,7 @@ class ViolationDetector:
 
         return s
 
-    def _judge_by_bedrock(self, text: str, articles: list) -> dict:
+    def _judge_by_bedrock(self, text: str, articles: list, prompt_override: Optional[str] = None) -> dict:
         if self.bedrock_client is None:
             raise ValueError("bedrock_client is required")
         if not self.bedrock_model_id:
@@ -255,6 +258,8 @@ class ViolationDetector:
             '"reason":"判定理由"}'
         )
 
+        if prompt_override is not None:
+            prompt = prompt_override
         try:
             resp = self.bedrock_client.converse(
                 modelId=self.bedrock_model_id,
@@ -295,6 +300,22 @@ class ViolationDetector:
                 "category": None,
                 "reason": f"LLM判定エラー: {e}",
             }
+
+    def _judge_by_bedrock_guided(self, text: str, articles: list) -> dict:
+        template = _load_prompt("judge_decision.txt")
+        prompt = _render_template(
+            template, articles_text=_articles_text(articles)
+        ).replace(_DECISION_TEXT_PLACEHOLDER, text)
+        prompt += "\n" + _load_prompt("article_guide.txt")
+        prompt += (
+            "\nJSONのみを返してください。"
+            '形式: {"decision":"warn または safe",'
+            '"article_id":"規約IDまたはnull","reason":"判定理由"}'
+            "\nsafeの場合、article_idはnullにしてください。"
+        )
+        return self._judge_by_bedrock(
+            text, articles, prompt_override=prompt
+        )
 
     def _judge_by_llm(self, text: str, articles: list) -> dict:
         articles_text = _articles_text(articles)
