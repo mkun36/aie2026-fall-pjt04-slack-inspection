@@ -121,3 +121,31 @@ def test_load_runs_detects_incomplete_repeat(tmp_path):
     with pytest.raises(ValueError, match="Incomplete evaluation"):
         for run in runs:
             summary.validate_run(run)
+
+
+@pytest.mark.parametrize("value", [None, "", 0, 1, "false"])
+def test_invalid_verdict_is_counted_as_error(value):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "pjt04_summary_invalid", "evals/promptfoo/summarize.py"
+    )
+    summary = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(summary)
+
+    run = {
+        "W01-ja": {
+            "vars": {
+                "language": "ja",
+                "expected_is_violation": True,
+            },
+            "out": {"error": None, "is_violation": value},
+        }
+    }
+
+    stats = summary.confusion(run)["全体"]
+
+    assert stats["err"] == 1
+    assert stats["err_pos"] == 1
+    assert stats["fn"] == 0
+    assert stats["tn"] == 0

@@ -74,6 +74,10 @@ def ratio(a: int, b: int) -> str:
     return f"{a / b:.3f}" if b else "—"
 
 
+def is_failed(out: dict) -> bool:
+    return bool(out.get("error")) or type(out.get("is_violation")) is not bool
+
+
 def confusion(run: dict[str, dict]) -> dict[str, dict]:
     stats: dict[str, dict] = defaultdict(lambda: defaultdict(int))
     for rec in run.values():
@@ -81,7 +85,7 @@ def confusion(run: dict[str, dict]) -> dict[str, dict]:
         for key in (lang_group(v["language"]), "全体"):
             s = stats[key]
             s["n"] += 1
-            if o.get("error"):
+            if is_failed(o):
                 s["err"] += 1
                 s["err_pos"] += int(bool(v["expected_is_violation"]))
                 continue
@@ -151,20 +155,20 @@ def main() -> int:
     print("|---|---|---|---|---|---|---|---|")
     for pid, rec in sorted(first.items()):
         v, o = rec["vars"], rec["out"]
-        wrong = o.get("error") or bool(o.get("is_violation")) != bool(v["expected_is_violation"])
-        art_wrong = (not o.get("error") and v["expected_is_violation"] and o.get("is_violation")
+        wrong = is_failed(o) or bool(o.get("is_violation")) != bool(v["expected_is_violation"])
+        art_wrong = (not is_failed(o) and v["expected_is_violation"] and o.get("is_violation")
                      and o.get("article_id") != v.get("expected_article"))
         if wrong or art_wrong:
             top = ", ".join(f"{x[0]}({x[1]:.2f})" for x in (o.get("article_top3") or []))
             pw = f"{o['p_warn']:.3f}" if isinstance(o.get("p_warn"), (int, float)) else "—"
-            got = "失敗" if o.get("error") else ("違反" if o.get("is_violation") else "違反なし")
+            got = "失敗" if is_failed(o) else ("違反" if o.get("is_violation") else "違反なし")
             print(f"| {pid} | {'違反' if v['expected_is_violation'] else '違反なし'} | {got} | {o.get('method') or '—'} | {pw} | {v.get('expected_article') or '—'} | {o.get('article_id') or '—'} | {top or '—'} |")
 
     # 言語の間の一致
     by_sc: dict[str, dict[str, bool]] = defaultdict(dict)
     for rec in first.values():
         v, o = rec["vars"], rec["out"]
-        if v["language"] in MAIN_LANGS and not o.get("error"):
+        if v["language"] in MAIN_LANGS and not is_failed(o):
             by_sc[v["scenario_id"]][v["language"]] = bool(o.get("is_violation"))
     full = [sc for sc, d in by_sc.items() if len(d) == len(MAIN_LANGS)]
     split = sorted(sc for sc in full if len(set(by_sc[sc].values())) > 1)
@@ -175,7 +179,7 @@ def main() -> int:
     # 安定性（2 回以上あるとき）
     if len(runs) > 1:
         ids = set.intersection(*(set(r) for r in runs))
-        same = sum(1 for i in ids if len({(r[i]['out'].get('error') is not None, r[i]['out'].get('is_violation')) for r in runs}) == 1)
+        same = sum(1 for i in ids if len({(is_failed(r[i]['out']), r[i]['out'].get('is_violation')) for r in runs}) == 1)
         print(f"- 判定の安定性: {len(runs)} 回とも判定が同じ {same}/{len(ids)} 件（{ratio(same, len(ids))}）")
         for k, r in enumerate(runs, 1):
             s = confusion(r)["全体"]
@@ -192,7 +196,7 @@ def main() -> int:
     print(f"- 判定の方法: {dict(methods)}。Decisions API の応答コード（再試行を含む）: {dict(statuses)}")
 
     # 時間と費用
-    ok = [rec["out"] for rec in first.values() if not rec["out"].get("error")]
+    ok = [rec["out"] for rec in first.values() if not is_failed(rec["out"])]
     lat = [o["latency_sec"] for o in ok if o.get("latency_sec") is not None]
     if lat:
         print(f"- 判定時間（秒）: 中央値 {statistics.median(lat):.2f}、95 パーセンタイル {pct(lat, 0.95):.2f}、最大 {max(lat):.2f}")
@@ -216,7 +220,7 @@ def main() -> int:
             v, o = rec["vars"], rec["out"]
             a_ = agg[v.get(tag) or "—"]
             a_[0] += 1
-            if o.get("error"):
+            if is_failed(o):
                 a_[3] += 1
             elif v["expected_is_violation"] and not o.get("is_violation"):
                 a_[1] += 1
