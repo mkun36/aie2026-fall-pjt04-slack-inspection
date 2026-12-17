@@ -153,6 +153,32 @@ npx promptfoo view
 - AWS認証には講座AWS Access Portalの一時認証情報を使用する。認証情報をGitに登録しない。
 - 評価前に配布データから `datasets/testcases.yaml`（354件）を生成する。
 - 集計時は354件のID照合を行うため、同ファイルが必要となる。
-- Nova Liteの料金単価は未設定であり、現在の `cost_usd: 0.0` は実費を示さない。
+- Nova Liteの料金計算は実装済み。実際の費用はAPI使用量に基づいて推定する。
 - 講座AWS環境ではBedrockの日次トークン枠が0となる場合がある。`ThrottlingException` が発生した場合は再試行せず、運営の案内に従う。
 - 共有Bedrockの最終課題での利用可否は未確認のため、独自判断で使用しない。
+
+### ベースラインと改善方式の比較評価
+
+AWS側の利用制限が解消した後、`evals/` で実行する。
+
+```bash
+export PROMPTFOO_PYTHON=$PWD/.venv/bin/python
+export PROMPTFOO_DISABLE_TELEMETRY=1
+
+npx --no-install promptfoo eval -c promptfoo/promptfooconfig.yml --no-cache --no-share -o promptfoo/output/baseline.json
+npx --no-install promptfoo eval -c promptfoo/promptfooconfig_guided.yml --no-cache --no-share -o promptfoo/output/guided.json
+
+```
+
+両方式とも同じ354件の評価データと評価指標を使用する。
+評価結果は別ファイルに保存し、上書きを避ける。
+
+集計は次のコマンドで行う。
+
+```bash
+cd promptfoo
+../.venv/bin/python summarize.py output/baseline.json --csv output/baseline_summary.csv
+../.venv/bin/python summarize.py output/guided.json --csv output/guided_summary.csv
+```
+
+評価結果には投稿本文が含まれるため、GitHubへ登録しない。
