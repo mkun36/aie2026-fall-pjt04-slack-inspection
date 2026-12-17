@@ -149,3 +149,94 @@ def test_invalid_verdict_is_counted_as_error(value):
     assert stats["err_pos"] == 1
     assert stats["fn"] == 0
     assert stats["tn"] == 0
+
+
+def test_stability_excludes_failed_decisions():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "summary_stability", "evals/promptfoo/summarize.py"
+    )
+    summary = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(summary)
+
+    runs = [
+        {
+            "A": {"out": {"is_violation": True, "error": None}},
+            "B": {"out": {"is_violation": None, "error": "API error"}},
+        },
+        {
+            "A": {"out": {"is_violation": True, "error": None}},
+            "B": {"out": {"is_violation": None, "error": "API error"}},
+        },
+    ]
+
+    ids = set.intersection(*(set(r) for r in runs))
+    same = sum(
+        1 for i in ids
+        if all(not summary.is_failed(r[i]["out"]) for r in runs)
+        and len({r[i]["out"]["is_violation"] for r in runs}) == 1
+    )
+
+    assert same == 1
+
+
+def test_main_stability_excludes_failures(
+    tmp_path, monkeypatch, capsys
+):
+    import json
+    import sys
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "summary_main_stability",
+        "evals/promptfoo/summarize.py",
+    )
+    summary = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(summary)
+
+    ids = {f"T{i:03d}" for i in range(354)}
+    monkeypatch.setattr(
+        summary, "load_expected_ids", lambda path: ids
+    )
+
+    items = []
+    for _ in range(2):
+        for pid in sorted(ids):
+            failed = pid == "T000"
+            items.append({
+                "vars": {
+                    "id": pid,
+                    "language": "ja",
+                    "scenario_id": pid,
+                    "expected_is_violation": False,
+                    "expected_article": None,
+                },
+                "response": {
+                    "output": {
+                        "error": "API error" if failed else None,
+                        "is_violation": None if failed else False,
+                        "article_id": None,
+                        "method": "Mock",
+                        "cost_usd": 0.0,
+                        "latency_sec": 0.01,
+                        "calls": [],
+                    }
+                },
+            })
+
+    path = tmp_path / "results.json"
+    path.write_text(
+        json.dumps({"results": {"results": items}}),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        sys, "argv", ["summarize.py", str(path)]
+    )
+
+    assert summary.main() == 0
+    output = capsys.readouterr().out
+
+    assert "判定の安定性:" in output
+    assert "353/354 件" in output

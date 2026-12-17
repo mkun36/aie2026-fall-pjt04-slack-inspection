@@ -179,7 +179,11 @@ def main() -> int:
     # 安定性（2 回以上あるとき）
     if len(runs) > 1:
         ids = set.intersection(*(set(r) for r in runs))
-        same = sum(1 for i in ids if len({(is_failed(r[i]['out']), r[i]['out'].get('is_violation')) for r in runs}) == 1)
+        same = sum(
+            1 for i in ids
+            if all(not is_failed(r[i]["out"]) for r in runs)
+            and len({r[i]["out"]["is_violation"] for r in runs}) == 1
+        )
         print(f"- 判定の安定性: {len(runs)} 回とも判定が同じ {same}/{len(ids)} 件（{ratio(same, len(ids))}）")
         for k, r in enumerate(runs, 1):
             s = confusion(r)["全体"]
