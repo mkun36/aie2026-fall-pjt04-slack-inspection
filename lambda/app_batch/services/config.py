@@ -36,7 +36,7 @@ def load_config(team_id: str) -> BatchConfig:
     return BatchConfig(
         slack_bot_token=slack_bot_token,
         openai_api_key=(
-            "" if detection_mode == "bedrock"
+            "" if detection_mode in ("bedrock", "bedrock_guided")
             else get_secret("OPENAI_API_KEY_PARAM_NAME")
         ),
         openai_model=_get_env("OPENAI_MODEL", default="gpt-4o-mini"),
