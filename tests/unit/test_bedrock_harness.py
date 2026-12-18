@@ -93,6 +93,7 @@ def test_guided_mode_uses_bedrock_client(mocker):
 
     assert result["error"] is None
     assert result["method"] == "Bedrock-guided"
+    assert result["reason"] == "問題なし"
     get_openai.assert_not_called()
     assert detector.call_args.kwargs["detection_mode"] == "bedrock_guided"
     assert detector.call_args.kwargs["bedrock_client"] is client
