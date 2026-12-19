@@ -110,15 +110,22 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("results", nargs="+", type=Path)
     ap.add_argument("--csv", type=Path, help="言語別の表を CSV にも書く")
+    ap.add_argument(
+        "--dataset", type=Path,
+        default=Path(__file__).parent / "datasets/testcases.yaml",
+        help="完全性検証に使う評価データ（既定は354件）",
+    )
     a = ap.parse_args()
+    expected_ids = load_expected_ids(a.dataset)
+    expected_count = len(expected_ids)
     runs = load_runs(a.results)
     if not runs:
-        raise ValueError("Incomplete evaluation: 0/354 cases")
-    expected_ids = load_expected_ids(
-        Path(__file__).parent / "datasets/testcases.yaml"
-    )
+        raise ValueError(f"Incomplete evaluation: 0/{expected_count} cases")
     for run in runs:
-        validate_run(run, expected_ids=expected_ids)
+        validate_run(
+            run, expected_count=expected_count,
+            expected_ids=expected_ids,
+        )
     first = runs[0]
     st = confusion(first)
 
