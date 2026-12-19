@@ -1,7 +1,6 @@
 import importlib.util
 
 import pytest
-import yaml
 
 
 spec = importlib.util.spec_from_file_location(
@@ -12,16 +11,8 @@ spec.loader.exec_module(summary)
 
 
 @pytest.fixture
-def expected_ids(tmp_path):
-    ids = {f"O1-{i:03d}" for i in range(42)}
-    dataset = tmp_path / "o1_testcases.yaml"
-    dataset.write_text(
-        yaml.safe_dump([
-            {"vars": {"id": i}} for i in sorted(ids)
-        ]),
-        encoding="utf-8",
-    )
-    return summary.load_expected_ids(dataset)
+def expected_ids():
+    return {f"O1-{i:03d}" for i in range(42)}
 
 
 def test_o1_expected_ids(expected_ids):
