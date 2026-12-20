@@ -128,7 +128,7 @@ class ViolationDetector:
         mode = mode_raw.strip().lower() if mode_raw else ""
         if not mode:
             mode = "auto"
-        elif mode not in ("auto", "llm_score", "decisions", "luna", "bedrock", "bedrock_guided", "bedrock_guided_v2"):
+        elif mode not in ("auto", "llm_score", "decisions", "luna", "bedrock", "bedrock_guided", "bedrock_guided_v2", "bedrock_guided_v3"):
             logger.warning("Unknown detection mode '%s', falling back to 'auto'", mode_raw)
             mode = "auto"
 
@@ -191,6 +191,9 @@ class ViolationDetector:
         elif self.detection_mode == "bedrock_guided_v2":
             result = self._judge_by_bedrock_guided_v2(text, articles)
             method = "Bedrock-guided-v2"
+        elif self.detection_mode == "bedrock_guided_v3":
+            result = self._judge_by_bedrock_guided_v3(text, articles)
+            method = "Bedrock-guided-v3"
         elif self.detection_mode == "luna":
             result = self._judge_by_chat_pipeline(text, articles)
             method = "Luna"
@@ -327,6 +330,24 @@ class ViolationDetector:
         ).replace(_DECISION_TEXT_PLACEHOLDER, text)
         prompt += "\n" + _load_prompt("article_guide.txt")
         prompt += "\n" + _load_prompt("judge_decision_v2_addendum.txt")
+        prompt += (
+            "\nJSONのみを返してください。"
+            '形式: {"decision":"warn または safe",'
+            '"article_id":"規約IDまたはnull","reason":"判定理由"}'
+            "\nsafeの場合、article_idはnullにしてください。"
+        )
+        return self._judge_by_bedrock(
+            text, articles, prompt_override=prompt
+        )
+
+    def _judge_by_bedrock_guided_v3(self, text: str, articles: list) -> dict:
+        template = _load_prompt("judge_decision.txt")
+        prompt = _render_template(
+            template, articles_text=_articles_text(articles)
+        ).replace(_DECISION_TEXT_PLACEHOLDER, text)
+        prompt += "\n" + _load_prompt("article_guide.txt")
+        prompt += "\n" + _load_prompt("judge_decision_v2_addendum.txt")
+        prompt += "\n" + _load_prompt("judge_decision_v3_addendum.txt")
         prompt += (
             "\nJSONのみを返してください。"
             '形式: {"decision":"warn または safe",'
