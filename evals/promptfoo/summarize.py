@@ -116,11 +116,11 @@ def main() -> int:
         help="完全性検証に使う評価データ（既定は354件）",
     )
     a = ap.parse_args()
-    expected_ids = load_expected_ids(a.dataset)
-    expected_count = len(expected_ids)
     runs = load_runs(a.results)
     if not runs:
-        raise ValueError(f"Incomplete evaluation: 0/{expected_count} cases")
+        raise ValueError("Incomplete evaluation: 0 cases")
+    expected_ids = load_expected_ids(a.dataset)
+    expected_count = len(expected_ids)
     for run in runs:
         validate_run(
             run, expected_count=expected_count,
