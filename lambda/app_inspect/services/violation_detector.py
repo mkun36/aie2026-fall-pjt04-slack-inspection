@@ -288,7 +288,10 @@ class ViolationDetector:
             if not isinstance(data.get("reason"), str) or not data["reason"].strip():
                 raise ValueError("Invalid Bedrock reason")
             is_warn = data.get("decision") == "warn"
-            article_id = data.get("article_id") if is_warn else None
+            article_id = (
+                self._normalize_article_id(data.get("article_id"))
+                if is_warn else None
+            )
             if is_warn and article_id not in article_ids:
                 raise ValueError("Invalid Bedrock article_id")
 
