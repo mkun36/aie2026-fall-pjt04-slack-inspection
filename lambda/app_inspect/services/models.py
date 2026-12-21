@@ -15,6 +15,15 @@ class ModerationResult:
     confidence: float = 0.0
     article_id: str | None = None
     method: str | None = None
+    status: Literal["violation", "safe", "error"] | None = None
+
+    def __post_init__(self):
+        if self.status is None:
+            object.__setattr__(
+                self,
+                "status",
+                "violation" if self.is_violation else "safe",
+            )
 
 
 @dataclass(frozen=True)
@@ -61,6 +70,13 @@ def normalize_result(raw: dict) -> ModerationResult:
     if method is not None:
         method = str(method).strip() or None
 
+    status = raw.get("status")
+    if status not in ("violation", "safe", "error"):
+        status = "violation" if is_violation else "safe"
+
+    if status == "error":
+        is_violation = False
+
     return ModerationResult(
         is_violation=is_violation,
         severity=severity,  # type: ignore[arg-type]
@@ -70,6 +86,7 @@ def normalize_result(raw: dict) -> ModerationResult:
         confidence=raw.get("confidence", 0.0),
         article_id=raw.get("article_id"),
         method=method,
+        status=status,
     )
 
 

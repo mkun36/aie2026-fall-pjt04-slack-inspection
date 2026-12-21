@@ -39,7 +39,7 @@ def lambda_handler(event: dict, context: Any) -> dict:
         openai_client = None
         bedrock_client = None
         if not cfg.use_mock_openai:
-            if cfg.detection_mode in ("bedrock", "bedrock_guided"):
+            if cfg.detection_mode in ("bedrock", "bedrock_guided", "bedrock_guided_v2", "bedrock_guided_v3"):
                 bedrock_client = boto3.client("bedrock-runtime")
             else:
                 openai_client = OpenAI(api_key=cfg.openai_api_key)
@@ -62,6 +62,13 @@ def lambda_handler(event: dict, context: Any) -> dict:
                 continue
 
             result = _moderate(cfg, openai_client, text, bedrock_client)
+            if result.status == "error":
+                log_error(
+                    ctx,
+                    action="moderation_failed",
+                    error=RuntimeError(result.rationale),
+                )
+                continue
             if not result.is_violation:
                 continue
 
@@ -122,7 +129,7 @@ def _moderate(cfg, openai_client, text: str, bedrock_client=None) -> ModerationR
             article_id="mock_article_123",
             method="バッチLLM",
         )
-    if cfg.detection_mode in ("bedrock", "bedrock_guided"):
+    if cfg.detection_mode in ("bedrock", "bedrock_guided", "bedrock_guided_v2", "bedrock_guided_v3"):
         result = run_moderation(
             None,
             cfg.openai_model,
@@ -146,6 +153,7 @@ def _moderate(cfg, openai_client, text: str, bedrock_client=None) -> ModerationR
             confidence=result.confidence,
             article_id=result.article_id,
             method="バッチLLM",
+            status=result.status,
         )
     return result
 

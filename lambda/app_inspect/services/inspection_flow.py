@@ -169,6 +169,14 @@ def handle_new_message(
 ) -> dict:
     result = moderate_text(inspect_event.text)
 
+    if result.status == "error":
+        log_error(
+            context,
+            action="moderation_failed",
+            error=RuntimeError(result.rationale),
+        )
+        return {"statusCode": 200, "body": "moderation_pending"}
+
     if not result.is_violation or severity_rank(result.severity) < severity_rank(cfg.min_severity_to_alert):
         log_info(context, action="judge", result="not_violation")
         return {"statusCode": 200, "body": "ok"}
@@ -197,6 +205,14 @@ def handle_edited_message(
     moderate_text: Callable[[str], ModerationResult],
 ) -> dict:
     result = moderate_text(inspect_event.text)
+    if result.status == "error":
+        log_error(
+            context,
+            action="moderation_failed_on_edit",
+            error=RuntimeError(result.rationale),
+        )
+        return {"statusCode": 200, "body": "moderation_pending"}
+
     existing_page = notion.find_violation_by_message_ts(inspect_event.message_ts)
 
     decision = decide_edit_transition(

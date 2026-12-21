@@ -39,8 +39,14 @@ def run_moderation(
         detector = ViolationDetector(**detector_kwargs)
         result = detector.detect(message_text, extra_articles=extra_articles)
 
+        failed = result.reason.startswith("LLM判定エラー:")
         return normalize_result({
             "is_violation": result.is_violation,
+            "status": (
+                "error" if failed
+                else "violation" if result.is_violation
+                else "safe"
+            ),
             "severity": _confidence_to_severity(result.confidence),
             "categories": [result.category] if result.category else [],
             "rationale": result.reason,
@@ -53,6 +59,7 @@ def run_moderation(
         print(f"Detection error: {e}")
         return normalize_result({
             "is_violation": False,
+            "status": "error",
             "rationale": f"Error: {e}",
             "method": None,
         })
