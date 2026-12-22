@@ -91,6 +91,37 @@ O-5ではAWSを用いたモデル精度評価は自動実行していない。
 
 ---
 
+## 利用技術・外部ライブラリのライセンス
+
+本開発では、以下の主要な外部ライブラリ・サービスを利用した。
+
+| 区分 | ライブラリ・サービス | ライセンス・利用条件 |
+|---|---|---|
+| AWS SDK | boto3 / botocore | Apache License 2.0 |
+| AWS CDK | aws-cdk-lib / constructs | Apache License 2.0 |
+| OpenAI SDK | openai | Apache License 2.0 |
+| HTTP通信 | requests | Apache License 2.0 |
+| Slack SDK | slack_sdk | MIT License |
+| 評価ツール | promptfoo | MIT License |
+| テスト | pytest | MIT License |
+| LLMサービス | Amazon Bedrock | AWSのサービス利用条件 |
+| 既存LLMサービス | OpenAI API | OpenAIのAPI利用条件 |
+
+上記は主要な直接依存関係の整理であり、
+すべての間接依存ライブラリの監査完了を意味しない。
+
+Pythonの依存関係は各requirements.txt、
+Node.jsの依存関係はevals/package-lock.jsonで管理している。
+
+発注者提供の評価データ354件は、評価目的で利用し、
+投稿本文をGitHubリポジトリには登録していない。
+
+追加の合成評価データについても、
+投稿本文をGit管理対象外としている。
+
+リポジトリ全体へのApache License 2.0の付与については、
+運営への確認が完了するまで保留している。
+
 ## ディレクトリ構成
 
 ```text
