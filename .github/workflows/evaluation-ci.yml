@@ -1,0 +1,61 @@
+name: PJT04 Evaluation CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evaluation-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  evaluation-checks:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install -U pip
+          python -m pip install -r requirements.txt
+          python -m pip install pytest pytest-mock jsonschema
+
+      - name: Check evaluation Python syntax
+        run: |
+          python -m py_compile \
+            evals/promptfoo/harness.py \
+            evals/promptfoo/provider.py \
+            evals/promptfoo/summarize.py \
+            lambda/app_inspect/services/violation_detector.py
+
+      - name: Run evaluation unit tests
+        run: |
+          pytest -q \
+            tests/unit/test_pjt04_summary.py \
+            tests/unit/test_o1_summary.py \
+            tests/unit/test_bedrock_harness.py \
+            tests/unit/test_bedrock_article_normalization.py \
+            tests/unit/test_bedrock_guided_v2.py \
+            tests/unit/test_bedrock_guided_v3.py \
+            tests/unit/test_bedrock_guided_o2.py \
+            tests/unit/test_bedrock_config.py
+
+      - name: Verify private evaluation data is absent
+        run: |
+          test ! -e evals/promptfoo/datasets/testcases.yaml
+          test ! -e evals/promptfoo/datasets/o1_synthetic_42_reviewed_v2.yaml
+          test ! -e evals/promptfoo/datasets/o3_synthetic_injection_28_draft.yaml
+          test ! -e evals/promptfoo/datasets/o3_synthetic_control_28_draft.yaml
+          test ! -e evals/promptfoo/output/baseline.json
+          test ! -e evals/promptfoo/output/guided.json
