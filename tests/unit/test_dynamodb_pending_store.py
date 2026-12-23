@@ -135,7 +135,7 @@ def test_list_pending_with_pagination():
     item1 = make_item("123.456")
     item2 = make_item("124.000")
 
-    table.scan.side_effect = [
+    table.query.side_effect = [
         {
             "Items": [{**item1.__dict__, "pk": item1.key}],
             "LastEvaluatedKey": {"pk": item1.key},
@@ -146,13 +146,19 @@ def test_list_pending_with_pagination():
     ]
 
     store = DynamoDBPendingModerationStore(table)
-
     results = store.list_pending()
 
     assert len(results) == 2
-    assert table.scan.call_count == 2
-    assert results[0].key == item1.key
-    assert results[1].key == item2.key
+    assert table.query.call_count == 2
+
+    first = table.query.call_args_list[0].kwargs
+    second = table.query.call_args_list[1].kwargs
+
+    assert first["IndexName"] == "status-created_at-index"
+    assert second["ExclusiveStartKey"] == {"pk": item1.key}
+
+    table.scan.assert_not_called()
+
 
 
 def test_unexpected_aws_error_propagates():
@@ -171,3 +177,48 @@ def test_unexpected_aws_error_propagates():
 
     with pytest.raises(ClientError):
         store.save_pending(make_item())
+
+
+def test_pending_record_has_no_ttl():
+    table = MagicMock()
+    store = DynamoDBPendingModerationStore(table)
+
+    store.save_pending(make_item())
+
+    item = table.put_item.call_args.kwargs["Item"]
+
+    assert "created_at" in item
+    assert "expires_at" not in item
+
+
+def test_resolved_record_gets_ttl():
+    from datetime import datetime, timezone
+
+    table = MagicMock()
+    store = DynamoDBPendingModerationStore(table)
+
+    before = datetime.now(timezone.utc).timestamp()
+
+    assert store.mark_resolved("key") is True
+
+    after = datetime.now(timezone.utc).timestamp()
+
+    kwargs = table.update_item.call_args.kwargs
+    values = kwargs["ExpressionAttributeValues"]
+
+    ttl = values[":expires_at"]
+
+    assert before + 7 * 86400 - 1 <= ttl
+    assert ttl <= after + 7 * 86400 + 1
+
+    assert "expires_at" in kwargs["UpdateExpression"]
+
+
+def test_list_pending_empty():
+    table = MagicMock()
+    table.query.return_value = {"Items": []}
+
+    store = DynamoDBPendingModerationStore(table)
+
+    assert store.list_pending() == []
+    table.query.assert_called_once()

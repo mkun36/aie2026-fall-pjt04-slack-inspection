@@ -6,7 +6,10 @@ The caller supplies an existing boto3 DynamoDB Table object.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any
+
+from boto3.dynamodb.conditions import Key
 
 from botocore.exceptions import ClientError
 
@@ -40,9 +43,13 @@ class DynamoDBPendingModerationStore:
                 "Only new pending records can be inserted"
             )
 
+        now = datetime.now(timezone.utc)
+        created_at = now.isoformat()
+
         try:
             self.table.put_item(
                 Item={
+                    "created_at": created_at,
                     "pk": item.key,
                     "team_id": item.team_id,
                     "channel_id": item.channel_id,
@@ -87,10 +94,16 @@ class DynamoDBPendingModerationStore:
         return self._to_model(raw)
 
     def mark_resolved(self, key: str) -> bool:
+        expires_at = int(
+            (datetime.now(timezone.utc) + timedelta(days=7)).timestamp()
+        )
+
         try:
             self.table.update_item(
                 Key={"pk": key},
-                UpdateExpression="SET #status = :resolved",
+                UpdateExpression=(
+                    "SET #status = :resolved, expires_at = :expires_at"
+                ),
                 ConditionExpression="#status = :pending",
                 ExpressionAttributeNames={
                     "#status": "status",
@@ -98,6 +111,7 @@ class DynamoDBPendingModerationStore:
                 ExpressionAttributeValues={
                     ":pending": "pending",
                     ":resolved": "resolved",
+                    ":expires_at": expires_at,
                 },
             )
             return True
@@ -129,20 +143,20 @@ class DynamoDBPendingModerationStore:
             raise
 
     def list_pending(self) -> list[PendingModeration]:
-        """暫定実装。大規模運用ではGSI Queryへ変更する。"""
+        """GSIを使用して保留レコードを取得する。
+
+        GSIは結果整合性のため、直近の書き込みが
+        一時的に反映されない場合がある。
+        """
         items = []
-        scan_args = {
-            "FilterExpression": "#status = :pending",
-            "ExpressionAttributeNames": {
-                "#status": "status",
-            },
-            "ExpressionAttributeValues": {
-                ":pending": "pending",
-            },
+
+        query_args = {
+            "IndexName": "status-created_at-index",
+            "KeyConditionExpression": Key("status").eq("pending"),
         }
 
         while True:
-            response = self.table.scan(**scan_args)
+            response = self.table.query(**query_args)
 
             items.extend(
                 self._to_model(raw)
@@ -154,6 +168,6 @@ class DynamoDBPendingModerationStore:
             if not last_key:
                 break
 
-            scan_args["ExclusiveStartKey"] = last_key
+            query_args["ExclusiveStartKey"] = last_key
 
         return items
