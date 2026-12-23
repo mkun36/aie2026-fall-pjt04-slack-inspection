@@ -10,6 +10,7 @@ from ..components.slack_notifier import (
     send_edit_closed_reply,
     send_edit_still_violation_reply,
     send_new_violation_alert,
+    send_moderation_failure_alert,
 )
 from .models import InspectEvent, ModerationResult, severity_rank
 from .violation_transition import decide_edit_transition
@@ -158,6 +159,32 @@ def _create_violation_record_and_alert(
     return {"statusCode": 200, "body": "ok"}
 
 
+
+def _notify_moderation_failure(
+    *,
+    context: Any,
+    cfg: Any,
+    inspect_event: InspectEvent,
+    slack_client: Any,
+) -> None:
+    try:
+        send_moderation_failure_alert(
+            slack_client=slack_client,
+            cfg=cfg,
+            inspect_event=inspect_event,
+        )
+        log_info(
+            context,
+            action="moderation_failure_alert_sent",
+            result="success",
+        )
+    except Exception as e:
+        log_error(
+            context,
+            action="moderation_failure_alert_failed",
+            error=e,
+        )
+
 def handle_new_message(
     *,
     context: Any,
@@ -174,6 +201,12 @@ def handle_new_message(
             context,
             action="moderation_failed",
             error=RuntimeError(result.rationale),
+        )
+        _notify_moderation_failure(
+            context=context,
+            cfg=cfg,
+            inspect_event=inspect_event,
+            slack_client=slack_client,
         )
         return {"statusCode": 200, "body": "moderation_pending"}
 
@@ -210,6 +243,12 @@ def handle_edited_message(
             context,
             action="moderation_failed_on_edit",
             error=RuntimeError(result.rationale),
+        )
+        _notify_moderation_failure(
+            context=context,
+            cfg=cfg,
+            inspect_event=inspect_event,
+            slack_client=slack_client,
         )
         return {"statusCode": 200, "body": "moderation_pending"}
 

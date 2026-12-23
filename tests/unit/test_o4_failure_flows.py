@@ -170,3 +170,130 @@ def test_batch_failure_skips_record_and_continues(mocker):
         call.kwargs.get("action") == "moderation_failed"
         for call in log_error.call_args_list
     )
+
+
+@pytest.mark.parametrize(
+    "handler,event_kind",
+    [
+        (handle_new_message, "new_message"),
+        (handle_edited_message, "edited_message"),
+    ],
+)
+def test_o4_failure_sends_admin_notification(
+    mocker, handler, event_kind
+):
+    notion = MagicMock()
+    slack = MagicMock()
+
+    notify = mocker.patch(
+        "app_inspect.services.inspection_flow."
+        "send_moderation_failure_alert"
+    )
+
+    event = make_event()
+    event.kind = event_kind
+
+    response = handler(
+        context=SimpleNamespace(
+            service="test",
+            trace_id="test",
+            request_id=None,
+            function_name=None,
+            slack_event_id=None,
+            slack_team_id=None,
+            slack_channel_id=None,
+            slack_message_ts=None,
+            slack_action_id=None,
+        ),
+        cfg=SimpleNamespace(
+            min_severity_to_alert="low",
+            alert_private_channel_id="C_ADMIN",
+        ),
+        inspect_event=event,
+        slack_client=slack,
+        notion=notion,
+        moderate_text=lambda text: failed_result(),
+    )
+
+    assert response["body"] == "moderation_pending"
+
+    notify.assert_called_once()
+    assert notify.call_args.kwargs["inspect_event"] is event
+
+    notion.create_violation_log.assert_not_called()
+    notion.mark_closed_by_edit.assert_not_called()
+    slack.chat_postMessage.assert_not_called()
+
+
+def test_o4_failure_notification_payload():
+    from app_inspect.components.slack_notifier import (
+        send_moderation_failure_alert,
+    )
+
+    slack = MagicMock()
+    cfg = SimpleNamespace(alert_private_channel_id="C_ADMIN")
+
+    event = make_event()
+    event.kind = "new_message"
+    event.channel_id = "C_ORIGIN"
+
+    send_moderation_failure_alert(
+        slack_client=slack,
+        cfg=cfg,
+        inspect_event=event,
+    )
+
+    kwargs = slack.chat_postMessage.call_args.kwargs
+
+    assert kwargs["channel"] == "C_ADMIN"
+    assert "判定不能" in kwargs["text"]
+    assert "C_ORIGIN" in kwargs["text"]
+    assert "123.456" in kwargs["text"]
+
+
+def test_o4_notification_failure_is_handled(mocker):
+    notion = MagicMock()
+    slack = MagicMock()
+
+    notify = mocker.patch(
+        "app_inspect.services.inspection_flow."
+        "send_moderation_failure_alert",
+        side_effect=RuntimeError("Slack API failure"),
+    )
+
+    log_error = mocker.patch(
+        "app_inspect.services.inspection_flow.log_error"
+    )
+
+    response = handle_new_message(
+        context=SimpleNamespace(
+            service="test",
+            trace_id="test",
+            request_id=None,
+            function_name=None,
+            slack_event_id=None,
+            slack_team_id=None,
+            slack_channel_id=None,
+            slack_message_ts=None,
+            slack_action_id=None,
+        ),
+        cfg=SimpleNamespace(
+            min_severity_to_alert="low",
+            alert_private_channel_id="C_ADMIN",
+        ),
+        inspect_event=make_event(),
+        slack_client=slack,
+        notion=notion,
+        moderate_text=lambda text: failed_result(),
+    )
+
+    assert response["body"] == "moderation_pending"
+    notify.assert_called_once()
+
+    assert any(
+        call.kwargs.get("action")
+        == "moderation_failure_alert_failed"
+        for call in log_error.call_args_list
+    )
+
+    notion.create_violation_log.assert_not_called()
