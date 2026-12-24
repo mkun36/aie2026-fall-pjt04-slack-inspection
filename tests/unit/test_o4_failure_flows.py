@@ -297,3 +297,223 @@ def test_o4_notification_failure_is_handled(mocker):
     )
 
     notion.create_violation_log.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "handler,event_kind",
+    [
+        (handle_new_message, "new_message"),
+        (handle_edited_message, "edited_message"),
+    ],
+)
+def test_o4_pending_saved_on_failure(mocker, handler, event_kind):
+    store = MagicMock()
+    store.save_pending.return_value = True
+
+    slack = MagicMock()
+    notion = MagicMock()
+
+    notify = mocker.patch(
+        "app_inspect.services.inspection_flow."
+        "send_moderation_failure_alert"
+    )
+
+    event = make_event()
+    event.kind = event_kind
+    event.team_id = "T1"
+    event.channel_id = "C1"
+    event.event_ts = "123.789"
+
+    response = handler(
+        context=SimpleNamespace(
+            service="test",
+            trace_id="test",
+            request_id=None,
+            function_name=None,
+            slack_event_id=None,
+            slack_team_id=None,
+            slack_channel_id=None,
+            slack_message_ts=None,
+            slack_action_id=None,
+        ),
+        cfg=SimpleNamespace(
+            min_severity_to_alert="low",
+            alert_private_channel_id="C_ADMIN",
+        ),
+        inspect_event=event,
+        slack_client=slack,
+        notion=notion,
+        moderate_text=lambda text: failed_result(),
+        pending_store=store,
+    )
+
+    assert response["body"] == "moderation_pending"
+
+    store.save_pending.assert_called_once()
+    item = store.save_pending.call_args.args[0]
+
+    assert item.team_id == "T1"
+    assert item.channel_id == "C1"
+    assert item.event_ts == "123.789"
+    assert item.event_kind == event_kind
+    assert item.status == "pending"
+
+    notify.assert_called_once()
+    notion.create_violation_log.assert_not_called()
+
+
+def test_o4_duplicate_pending_does_not_notify(mocker):
+    store = MagicMock()
+    store.save_pending.return_value = False
+
+    notify = mocker.patch(
+        "app_inspect.services.inspection_flow."
+        "send_moderation_failure_alert"
+    )
+
+    event = make_event()
+    event.kind = "new_message"
+    event.team_id = "T1"
+    event.channel_id = "C1"
+    event.event_ts = "123.789"
+
+    response = handle_new_message(
+        context=SimpleNamespace(
+            service="test",
+            trace_id="test",
+            request_id=None,
+            function_name=None,
+            slack_event_id=None,
+            slack_team_id=None,
+            slack_channel_id=None,
+            slack_message_ts=None,
+            slack_action_id=None,
+        ),
+        cfg=SimpleNamespace(min_severity_to_alert="low"),
+        inspect_event=event,
+        slack_client=MagicMock(),
+        notion=MagicMock(),
+        moderate_text=lambda text: failed_result(),
+        pending_store=store,
+    )
+
+    assert response["body"] == "moderation_pending"
+    store.save_pending.assert_called_once()
+    notify.assert_not_called()
+
+
+def test_o4_pending_save_failure_keeps_notification(mocker):
+    store = MagicMock()
+    store.save_pending.side_effect = RuntimeError("DynamoDB error")
+
+    notify = mocker.patch(
+        "app_inspect.services.inspection_flow."
+        "send_moderation_failure_alert"
+    )
+
+    event = make_event()
+    event.kind = "new_message"
+    event.team_id = "T1"
+    event.channel_id = "C1"
+    event.event_ts = "123.789"
+
+    response = handle_new_message(
+        context=SimpleNamespace(
+            service="test",
+            trace_id="test",
+            request_id=None,
+            function_name=None,
+            slack_event_id=None,
+            slack_team_id=None,
+            slack_channel_id=None,
+            slack_message_ts=None,
+            slack_action_id=None,
+        ),
+        cfg=SimpleNamespace(min_severity_to_alert="low"),
+        inspect_event=event,
+        slack_client=MagicMock(),
+        notion=MagicMock(),
+        moderate_text=lambda text: failed_result(),
+        pending_store=store,
+    )
+
+    assert response["body"] == "moderation_pending"
+    notify.assert_called_once()
+
+
+def test_o4_missing_event_ts_skips_persistence(mocker):
+    store = MagicMock()
+
+    notify = mocker.patch(
+        "app_inspect.services.inspection_flow."
+        "send_moderation_failure_alert"
+    )
+
+    event = make_event()
+    event.kind = "new_message"
+    event.team_id = "T1"
+    event.channel_id = "C1"
+    event.event_ts = None
+
+    response = handle_new_message(
+        context=SimpleNamespace(
+            service="test",
+            trace_id="test",
+            request_id=None,
+            function_name=None,
+            slack_event_id=None,
+            slack_team_id=None,
+            slack_channel_id=None,
+            slack_message_ts=None,
+            slack_action_id=None,
+        ),
+        cfg=SimpleNamespace(min_severity_to_alert="low"),
+        inspect_event=event,
+        slack_client=MagicMock(),
+        notion=MagicMock(),
+        moderate_text=lambda text: failed_result(),
+        pending_store=store,
+    )
+
+    assert response["body"] == "moderation_pending"
+    store.save_pending.assert_not_called()
+    notify.assert_called_once()
+
+
+def test_o4_safe_result_does_not_save_pending():
+    store = MagicMock()
+
+    event = make_event()
+    event.kind = "new_message"
+
+    safe = ModerationResult(
+        is_violation=False,
+        severity="low",
+        categories=[],
+        rationale="問題なし",
+        recommended_reply="",
+        status="safe",
+    )
+
+    response = handle_new_message(
+        context=SimpleNamespace(
+            service="test",
+            trace_id="test",
+            request_id=None,
+            function_name=None,
+            slack_event_id=None,
+            slack_team_id=None,
+            slack_channel_id=None,
+            slack_message_ts=None,
+            slack_action_id=None,
+        ),
+        cfg=SimpleNamespace(min_severity_to_alert="low"),
+        inspect_event=event,
+        slack_client=MagicMock(),
+        notion=MagicMock(),
+        moderate_text=lambda text: safe,
+        pending_store=store,
+    )
+
+    assert response["body"] == "ok"
+    store.save_pending.assert_not_called()

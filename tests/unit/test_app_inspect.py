@@ -353,3 +353,370 @@ def test_run_moderation_passes_bedrock_settings(mocker):
         bedrock_client=bedrock_client,
         bedrock_model_id="amazon.nova-lite-v1:0",
     )
+
+# O-4b: DynamoDB pending moderation integration tests
+
+@pytest.mark.parametrize(
+    "edited",
+    [False, True],
+)
+def test_o4_handler_passes_pending_store(
+    mocker,
+    monkeypatch,
+    load_contract_fixture,
+    mock_external_services,
+    mock_config,
+    edited,
+):
+    import importlib
+
+    handler_module = importlib.import_module(
+        "app_inspect.handler"
+    )
+
+    monkeypatch.setenv(
+        "PENDING_MODERATION_TABLE_NAME",
+        "test-pending-table",
+    )
+
+    mock_external_services[
+        "signature"
+    ].is_valid_request.return_value = True
+
+    dynamodb = MagicMock()
+
+    resource = mocker.patch(
+        "app_inspect.handler.boto3.resource",
+        return_value=dynamodb,
+    )
+
+    store_class = mocker.patch(
+        "app_inspect.handler.DynamoDBPendingModerationStore"
+    )
+
+    new_handler = mocker.patch(
+        "app_inspect.handler.handle_new_message",
+        return_value={"statusCode": 200, "body": "ok"},
+    )
+
+    edit_handler = mocker.patch(
+        "app_inspect.handler.handle_edited_message",
+        return_value={"statusCode": 200, "body": "ok"},
+    )
+
+    event = load_contract_fixture("event_api_message.json")
+
+    if edited:
+        event = _build_message_changed_event(
+            base_event=event,
+            before_text="before",
+            after_text="after",
+        )
+
+    event.setdefault("headers", {})
+    event["headers"].update({
+        "x-slack-signature": "dummy",
+        "x-slack-request-timestamp": "123",
+    })
+
+    response = handler_module.lambda_handler(event, {})
+
+    assert response["statusCode"] == 200
+
+    resource.assert_called_once_with("dynamodb")
+
+    dynamodb.Table.assert_called_once_with(
+        "test-pending-table"
+    )
+
+    store_class.assert_called_once_with(
+        dynamodb.Table.return_value
+    )
+
+    target = edit_handler if edited else new_handler
+
+    target.assert_called_once()
+    assert (
+        target.call_args.kwargs["pending_store"]
+        is store_class.return_value
+    )
+
+
+def test_o4_handler_without_table_configuration(
+    mocker,
+    monkeypatch,
+    load_contract_fixture,
+    mock_external_services,
+    mock_config,
+):
+    monkeypatch.delenv(
+        "PENDING_MODERATION_TABLE_NAME",
+        raising=False,
+    )
+
+    mock_external_services[
+        "signature"
+    ].is_valid_request.return_value = True
+
+    resource = mocker.patch(
+        "app_inspect.handler.boto3.resource"
+    )
+
+    target = mocker.patch(
+        "app_inspect.handler.handle_new_message",
+        return_value={"statusCode": 200, "body": "ok"},
+    )
+
+    event = load_contract_fixture("event_api_message.json")
+    event.setdefault("headers", {})
+    event["headers"].update({
+        "x-slack-signature": "dummy",
+        "x-slack-request-timestamp": "123",
+    })
+
+    response = lambda_handler(event, {})
+
+    assert response["statusCode"] == 200
+    resource.assert_not_called()
+
+    target.assert_called_once()
+    assert target.call_args.kwargs["pending_store"] is None
+
+
+def test_o4_handler_dynamodb_initialization_failure(
+    mocker,
+    monkeypatch,
+    load_contract_fixture,
+    mock_external_services,
+    mock_config,
+):
+    monkeypatch.setenv(
+        "PENDING_MODERATION_TABLE_NAME",
+        "test-pending-table",
+    )
+
+    mock_external_services[
+        "signature"
+    ].is_valid_request.return_value = True
+
+    mocker.patch(
+        "app_inspect.handler.boto3.resource",
+        side_effect=RuntimeError("DynamoDB unavailable"),
+    )
+
+    target = mocker.patch(
+        "app_inspect.handler.handle_new_message",
+        return_value={"statusCode": 200, "body": "ok"},
+    )
+
+    event = load_contract_fixture("event_api_message.json")
+    event.setdefault("headers", {})
+    event["headers"].update({
+        "x-slack-signature": "dummy",
+        "x-slack-request-timestamp": "123",
+    })
+
+    response = lambda_handler(event, {})
+
+    assert response["statusCode"] == 200
+    target.assert_called_once()
+    assert target.call_args.kwargs["pending_store"] is None
+
+
+
+
+# O-4b: DynamoDB pending moderation integration tests
+
+@pytest.mark.parametrize(
+    "edited",
+    [False, True],
+)
+def test_o4_handler_passes_pending_store(
+    mocker,
+    monkeypatch,
+    load_contract_fixture,
+    mock_external_services,
+    mock_config,
+    edited,
+):
+    import importlib
+
+    handler_module = importlib.import_module(
+        "app_inspect.handler"
+    )
+
+    monkeypatch.setenv(
+        "PENDING_MODERATION_TABLE_NAME",
+        "test-pending-table",
+    )
+
+    mock_external_services[
+        "signature"
+    ].is_valid_request.return_value = True
+
+    dynamodb = MagicMock()
+
+    resource = mocker.patch(
+        "app_inspect.handler.boto3.resource",
+        return_value=dynamodb,
+    )
+
+    store_class = mocker.patch(
+        "app_inspect.handler.DynamoDBPendingModerationStore"
+    )
+
+    new_handler = mocker.patch(
+        "app_inspect.handler.handle_new_message",
+        return_value={"statusCode": 200, "body": "ok"},
+    )
+
+    edit_handler = mocker.patch(
+        "app_inspect.handler.handle_edited_message",
+        return_value={"statusCode": 200, "body": "ok"},
+    )
+
+    event = load_contract_fixture("event_api_message.json")
+
+    if edited:
+        event = _build_message_changed_event(
+            base_event=event,
+            before_text="before",
+            after_text="after",
+        )
+
+    event.setdefault("headers", {})
+    event["headers"].update({
+        "x-slack-signature": "dummy",
+        "x-slack-request-timestamp": "123",
+    })
+
+    response = handler_module.lambda_handler(event, {})
+
+    assert response["statusCode"] == 200
+
+    resource.assert_called_once_with("dynamodb")
+
+    dynamodb.Table.assert_called_once_with(
+        "test-pending-table"
+    )
+
+    store_class.assert_called_once_with(
+        dynamodb.Table.return_value
+    )
+
+    target = edit_handler if edited else new_handler
+
+    target.assert_called_once()
+    assert (
+        target.call_args.kwargs["pending_store"]
+        is store_class.return_value
+    )
+
+
+def test_o4_handler_without_table_configuration(
+    mocker,
+    monkeypatch,
+    load_contract_fixture,
+    mock_external_services,
+    mock_config,
+):
+    monkeypatch.delenv(
+        "PENDING_MODERATION_TABLE_NAME",
+        raising=False,
+    )
+
+    mock_external_services[
+        "signature"
+    ].is_valid_request.return_value = True
+
+    resource = mocker.patch(
+        "app_inspect.handler.boto3.resource"
+    )
+
+    target = mocker.patch(
+        "app_inspect.handler.handle_new_message",
+        return_value={"statusCode": 200, "body": "ok"},
+    )
+
+    event = load_contract_fixture("event_api_message.json")
+    event.setdefault("headers", {})
+    event["headers"].update({
+        "x-slack-signature": "dummy",
+        "x-slack-request-timestamp": "123",
+    })
+
+    response = lambda_handler(event, {})
+
+    assert response["statusCode"] == 200
+    resource.assert_not_called()
+
+    target.assert_called_once()
+    assert target.call_args.kwargs["pending_store"] is None
+
+
+def test_o4_handler_dynamodb_initialization_failure(
+    mocker,
+    monkeypatch,
+    load_contract_fixture,
+    mock_external_services,
+    mock_config,
+):
+    monkeypatch.setenv(
+        "PENDING_MODERATION_TABLE_NAME",
+        "test-pending-table",
+    )
+
+    mock_external_services[
+        "signature"
+    ].is_valid_request.return_value = True
+
+    mocker.patch(
+        "app_inspect.handler.boto3.resource",
+        side_effect=RuntimeError("DynamoDB unavailable"),
+    )
+
+    target = mocker.patch(
+        "app_inspect.handler.handle_new_message",
+        return_value={"statusCode": 200, "body": "ok"},
+    )
+
+    event = load_contract_fixture("event_api_message.json")
+    event.setdefault("headers", {})
+    event["headers"].update({
+        "x-slack-signature": "dummy",
+        "x-slack-request-timestamp": "123",
+    })
+
+    response = lambda_handler(event, {})
+
+    assert response["statusCode"] == 200
+    target.assert_called_once()
+    assert target.call_args.kwargs["pending_store"] is None
+
+def test_o4_parser_reads_outer_event_ts(
+    load_contract_fixture,
+):
+    """Slack Events APIの外側のevent_tsを取得する。"""
+    from app_inspect.components.slack_event_parser import (
+        parse_slack_message_event,
+    )
+
+    fixture = load_contract_fixture("event_api_message.json")
+    body = json.loads(fixture["body"])
+
+    assert body["type"] == "event_callback"
+    assert body["event"]["type"] == "message"
+
+    body["event"].pop("event_ts", None)
+
+    expected_ts = "1700000099.000100"
+    body["event_ts"] = expected_ts
+
+    result = parse_slack_message_event(
+        body,
+        default_team_id=body["team_id"],
+    )
+
+    assert result is not None
+    assert result.kind == "new_message"
+    assert result.event_ts == expected_ts

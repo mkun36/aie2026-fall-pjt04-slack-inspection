@@ -1,5 +1,6 @@
 import base64
 import json
+import os
 import boto3
 from typing import Any, Callable
 
@@ -16,6 +17,7 @@ from .services.config import load_config, load_signing_secret
 from .services.inspection_flow import handle_edited_message, handle_new_message
 from .services.moderation import run_moderation
 from .services.models import ModerationResult
+from .services.dynamodb_pending_store import DynamoDBPendingModerationStore
 
 SERVICE = "app_inspect"
 
@@ -161,6 +163,25 @@ def lambda_handler(event: dict, context: Any) -> dict:
         )
         moderate_text = _build_moderation_executor(context, cfg, notion, team_id)
 
+        pending_store = None
+        pending_table_name = os.environ.get(
+            "PENDING_MODERATION_TABLE_NAME", ""
+        ).strip()
+
+        if pending_table_name:
+            try:
+                dynamodb = boto3.resource("dynamodb")
+                pending_store = DynamoDBPendingModerationStore(
+                    dynamodb.Table(pending_table_name)
+                )
+            except Exception as e:
+                log_error(
+                    context,
+                    action="pending_store_initialization_failed",
+                    error=e,
+                )
+
+
         if inspect_event.kind == "new_message":
             response = handle_new_message(
                 context=context,
@@ -169,6 +190,7 @@ def lambda_handler(event: dict, context: Any) -> dict:
                 slack_client=slack_client,
                 notion=notion,
                 moderate_text=moderate_text,
+                pending_store=pending_store,
             )
         else:
             response = handle_edited_message(
@@ -178,6 +200,7 @@ def lambda_handler(event: dict, context: Any) -> dict:
                 slack_client=slack_client,
                 notion=notion,
                 moderate_text=moderate_text,
+                pending_store=pending_store,
             )
 
         emit_metric(context, "TotalLatencyMs", total_timer.ms(), unit="Milliseconds")
