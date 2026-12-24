@@ -59,6 +59,8 @@ class DynamoDBPendingModerationStore:
                     "reason": item.reason,
                     "status": "pending",
                     "retry_count": 0,
+                    "notification_status": "pending",
+                    "notification_attempts": 0,
                 },
                 ConditionExpression="attribute_not_exists(pk)",
             )
@@ -141,6 +143,74 @@ class DynamoDBPendingModerationStore:
             if _is_conditional_failure(exc):
                 return False
             raise
+
+    def mark_notification_sent(self, key: str) -> bool:
+        """保留中の通知を送信済みにする。"""
+        sent_at = datetime.now(timezone.utc).isoformat()
+
+        try:
+            self.table.update_item(
+                Key={"pk": key},
+                UpdateExpression=(
+                    "SET notification_status = :sent, "
+                    "notification_sent_at = :sent_at"
+                ),
+                ConditionExpression=(
+                    "#status = :pending AND "
+                    "(attribute_not_exists(notification_status) "
+                    "OR notification_status = :notification_pending)"
+                ),
+                ExpressionAttributeNames={
+                    "#status": "status",
+                },
+                ExpressionAttributeValues={
+                    ":pending": "pending",
+                    ":notification_pending": "pending",
+                    ":sent": "sent",
+                    ":sent_at": sent_at,
+                },
+            )
+            return True
+        except ClientError as exc:
+            if _is_conditional_failure(exc):
+                return False
+            raise
+
+    def record_notification_attempt(self, key: str) -> bool:
+        """通知試行回数を原子的に加算する。"""
+        try:
+            self.table.update_item(
+                Key={"pk": key},
+                UpdateExpression=(
+                    "SET notification_attempts = "
+                    "if_not_exists(notification_attempts, :zero) + :one"
+                ),
+                ConditionExpression="#status = :pending",
+                ExpressionAttributeNames={
+                    "#status": "status",
+                },
+                ExpressionAttributeValues={
+                    ":pending": "pending",
+                    ":zero": 0,
+                    ":one": 1,
+                },
+            )
+            return True
+        except ClientError as exc:
+            if _is_conditional_failure(exc):
+                return False
+            raise
+
+    def get_notification_status(self, key: str) -> str | None:
+        """通知状態を強整合読み取りで取得する。"""
+        response = self.table.get_item(
+            Key={"pk": key},
+            ConsistentRead=True,
+        )
+        item = response.get("Item")
+        if not item:
+            return None
+        return item.get("notification_status", "pending")
 
     def list_pending(self) -> list[PendingModeration]:
         """GSIを使用して保留レコードを取得する。

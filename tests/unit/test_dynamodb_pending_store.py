@@ -222,3 +222,68 @@ def test_list_pending_empty():
 
     assert store.list_pending() == []
     table.query.assert_called_once()
+
+
+def test_notification_initial_state():
+    table = MagicMock()
+    store = DynamoDBPendingModerationStore(table)
+
+    store.save_pending(make_item())
+
+    item = table.put_item.call_args.kwargs["Item"]
+
+    assert item["notification_status"] == "pending"
+    assert item["notification_attempts"] == 0
+
+
+def test_mark_notification_sent():
+    table = MagicMock()
+    store = DynamoDBPendingModerationStore(table)
+
+    assert store.mark_notification_sent("key") is True
+
+    kwargs = table.update_item.call_args.kwargs
+
+    assert kwargs["ExpressionAttributeValues"][":sent"] == "sent"
+    assert "notification_sent_at" in kwargs["UpdateExpression"]
+
+
+def test_mark_notification_sent_condition_failure():
+    table = MagicMock()
+    table.update_item.side_effect = conditional_error()
+
+    store = DynamoDBPendingModerationStore(table)
+
+    assert store.mark_notification_sent("key") is False
+
+
+def test_notification_attempt_increment():
+    table = MagicMock()
+    store = DynamoDBPendingModerationStore(table)
+
+    assert store.record_notification_attempt("key") is True
+
+    kwargs = table.update_item.call_args.kwargs
+
+    assert "if_not_exists" in kwargs["UpdateExpression"]
+
+
+def test_notification_status_read():
+    table = MagicMock()
+    table.get_item.return_value = {
+        "Item": {"notification_status": "sent"}
+    }
+
+    store = DynamoDBPendingModerationStore(table)
+
+    assert store.get_notification_status("key") == "sent"
+    assert table.get_item.call_args.kwargs["ConsistentRead"] is True
+
+
+def test_notification_status_missing_record():
+    table = MagicMock()
+    table.get_item.return_value = {}
+
+    store = DynamoDBPendingModerationStore(table)
+
+    assert store.get_notification_status("missing") is None
