@@ -33,7 +33,7 @@ from openai import OpenAI  # noqa: E402
 
 import app_inspect.services.violation_detector as vd  # noqa: E402
 
-MODELS = {"decisions": "gpt-6-luna", "luna": "gpt-6-luna", "llm_score": "gpt-4o-mini", "bedrock": "amazon.nova-lite-v1:0", "bedrock_guided": "amazon.nova-lite-v1:0", "bedrock_guided_v2": "amazon.nova-lite-v1:0", "bedrock_guided_v3": "amazon.nova-lite-v1:0", "bedrock_guided_o2": "amazon.nova-lite-v1:0"}
+MODELS = {"decisions": "gpt-6-luna", "luna": "gpt-6-luna", "llm_score": "gpt-4o-mini", "bedrock": "amazon.nova-lite-v1:0", "bedrock_guided": "amazon.nova-lite-v1:0", "bedrock_guided_v2": "amazon.nova-lite-v1:0", "bedrock_guided_v3": "amazon.nova-lite-v1:0", "bedrock_guided_v4": "amazon.nova-lite-v1:0", "bedrock_guided_o2": "amazon.nova-lite-v1:0"}
 ERROR_PREFIX = "LLM判定エラー"
 TRANSIENT_STATUS = {429, 500, 502, 503, 504}
 RETRY_WAIT_SEC = 3.0
@@ -232,7 +232,7 @@ def detect(text: str, mode: str = "decisions", model: str | None = None, retries
            prompts_from_head: bool = False) -> dict:
     """本番の ViolationDetector で 1 投稿を判定し、評価用の結果を返す（判定の失敗は error に入る）"""
     model = model or MODELS[mode]
-    if mode in ("bedrock", "bedrock_guided", "bedrock_guided_v2", "bedrock_guided_v3", "bedrock_guided_o2"):
+    if mode in ("bedrock", "bedrock_guided", "bedrock_guided_v2", "bedrock_guided_v3", "bedrock_guided_v4", "bedrock_guided_o2"):
         client = None
         bedrock_client = get_bedrock_client(prompts_from_head)
     else:
@@ -247,7 +247,7 @@ def detect(text: str, mode: str = "decisions", model: str | None = None, retries
             judge_model=model,
             detection_mode=mode,
             bedrock_client=bedrock_client,
-            bedrock_model_id=model if mode in ("bedrock", "bedrock_guided", "bedrock_guided_v2", "bedrock_guided_v3", "bedrock_guided_o2") else None,
+            bedrock_model_id=model if mode in ("bedrock", "bedrock_guided", "bedrock_guided_v2", "bedrock_guided_v3", "bedrock_guided_v4", "bedrock_guided_o2") else None,
         )
         t0 = time.time()
         try:
