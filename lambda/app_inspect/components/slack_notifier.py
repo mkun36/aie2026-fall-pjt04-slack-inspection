@@ -143,3 +143,30 @@ def send_edit_closed_reply(
             f"{link_line}"
         ),
     )
+
+
+def send_moderation_failure_alert(
+    *,
+    slack_client: Any,
+    cfg: Any,
+    inspect_event: Any,
+) -> dict:
+    """判定不能を運営へ通知する。違反確定・投稿者警告とは分離する。"""
+    event_type = (
+        "編集投稿"
+        if inspect_event.kind == "edited_message"
+        else "新規投稿"
+    )
+
+    return slack_client.chat_postMessage(
+        channel=cfg.alert_private_channel_id,
+        text=(
+            "【要確認：LLM判定不能】\n"
+            f"種別: {event_type}\n"
+            f"チャンネルID: {inspect_event.channel_id}\n"
+            f"投稿TS: {inspect_event.message_ts}\n"
+            "LLMによる違反判定に失敗しました。"
+            "非違反と確定したものではありません。"
+            "運営による確認が必要です。"
+        ),
+    )

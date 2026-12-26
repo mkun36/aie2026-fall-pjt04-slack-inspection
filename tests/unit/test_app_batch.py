@@ -129,3 +129,24 @@ def test_moderate_passes_model_to_run_moderation(mocker):
         "gpt-5.1-mini",
         "sample",
     )
+
+@pytest.mark.parametrize("mode", ["bedrock", "bedrock_guided"])
+def test_moderate_uses_bedrock(mocker, mode):
+    cfg = MagicMock()
+    cfg.use_mock_openai = False
+    cfg.detection_mode = mode
+    cfg.openai_model = "gpt-4o-mini"
+    cfg.bedrock_model_id = "amazon.nova-lite-v1:0"
+    bedrock_client = MagicMock()
+    run_mock = mocker.patch("app_batch.handler.run_moderation")
+    run_mock.return_value = MagicMock(is_violation=False)
+
+    _moderate(cfg, None, "sample", bedrock_client)
+
+    run_mock.assert_called_once_with(
+        None,
+        "gpt-4o-mini",
+        "sample",
+        bedrock_client=bedrock_client,
+        bedrock_model_id="amazon.nova-lite-v1:0",
+    )

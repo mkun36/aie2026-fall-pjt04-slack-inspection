@@ -1,5 +1,7 @@
 import base64
 import json
+import os
+import boto3
 from typing import Any, Callable
 
 from openai import OpenAI
@@ -15,6 +17,7 @@ from .services.config import load_config, load_signing_secret
 from .services.inspection_flow import handle_edited_message, handle_new_message
 from .services.moderation import run_moderation
 from .services.models import ModerationResult
+from .services.dynamodb_pending_store import DynamoDBPendingModerationStore
 
 SERVICE = "app_inspect"
 
@@ -64,16 +67,26 @@ def _build_moderation_executor(
             except Exception as e:
                 log_error(context, action="fetch_local_rules", error=e)
 
+            log_info(context, action="info_text", text=text[:20])
+
+        if cfg.detection_mode in ("bedrock", "bedrock_guided", "bedrock_guided_v2", "bedrock_guided_v3", "bedrock_guided_v4", "bedrock_guided_v5", "bedrock_guided_o2"):
+            bedrock_client = boto3.client("bedrock-runtime")
+            result = run_moderation(
+                None,
+                cfg.openai_model,
+                text,
+                extra_articles=extra_articles,
+                bedrock_client=bedrock_client,
+                bedrock_model_id=cfg.bedrock_model_id,
+            )
+        else:
             openai_client = OpenAI(api_key=cfg.openai_api_key)
-            log_info(context, action="info_text", text=text[:20]) # 違反対象のメッセージ最初の20文字を記録
-            
             result = run_moderation(
                 openai_client,
                 cfg.openai_model,
                 text,
                 extra_articles=extra_articles,
             )
-
         emit_metric(context, "InferenceLatencyMs", inference_timer.ms(), unit="Milliseconds")
         return result
 
@@ -150,6 +163,25 @@ def lambda_handler(event: dict, context: Any) -> dict:
         )
         moderate_text = _build_moderation_executor(context, cfg, notion, team_id)
 
+        pending_store = None
+        pending_table_name = os.environ.get(
+            "PENDING_MODERATION_TABLE_NAME", ""
+        ).strip()
+
+        if pending_table_name:
+            try:
+                dynamodb = boto3.resource("dynamodb")
+                pending_store = DynamoDBPendingModerationStore(
+                    dynamodb.Table(pending_table_name)
+                )
+            except Exception as e:
+                log_error(
+                    context,
+                    action="pending_store_initialization_failed",
+                    error=e,
+                )
+
+
         if inspect_event.kind == "new_message":
             response = handle_new_message(
                 context=context,
@@ -158,6 +190,7 @@ def lambda_handler(event: dict, context: Any) -> dict:
                 slack_client=slack_client,
                 notion=notion,
                 moderate_text=moderate_text,
+                pending_store=pending_store,
             )
         else:
             response = handle_edited_message(
@@ -167,6 +200,7 @@ def lambda_handler(event: dict, context: Any) -> dict:
                 slack_client=slack_client,
                 notion=notion,
                 moderate_text=moderate_text,
+                pending_store=pending_store,
             )
 
         emit_metric(context, "TotalLatencyMs", total_timer.ms(), unit="Milliseconds")

@@ -57,7 +57,7 @@ def parse_slack_message_event(body_json: dict, default_team_id: str = "") -> Ins
             user_id=str(ev.get("user", "") or ""),
             message_ts=str(ev.get("ts", "") or ""),
             text=text,
-            event_ts=str(ev.get("event_ts", "") or "") or None,
+            event_ts=str(ev.get("event_ts") or body_json.get("event_ts") or "") or None,
         )
 
     if subtype == "message_changed":
@@ -99,7 +99,7 @@ def parse_slack_message_event(body_json: dict, default_team_id: str = "") -> Ins
             text=text,
             previous_text=previous_text,
             editor_user_id=str((message.get("edited") or {}).get("user") or "") or None,
-            event_ts=str(ev.get("event_ts", "") or "") or None,
+            event_ts=str(ev.get("event_ts") or body_json.get("event_ts") or "") or None,
         )
 
     logger.info(

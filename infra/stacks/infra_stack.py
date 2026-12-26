@@ -3,6 +3,8 @@ from aws_cdk import (
     CfnParameter,
     CfnOutput,
     Duration,
+    RemovalPolicy,
+    aws_dynamodb as dynamodb,
     aws_apigateway as apigw,
     aws_lambda as _lambda,
     aws_ssm as ssm,
@@ -181,6 +183,33 @@ class InfraStack(Stack):
             return f"arn:aws:ssm:{self.region}:{self.account}:parameter{param_name}"
 
         # -----------------------------
+        # O-4: 判定不能投稿の永続保留テーブル
+        pending_table = dynamodb.Table(
+            self,
+            "PendingModerationTable",
+            partition_key=dynamodb.Attribute(
+                name="pk",
+                type=dynamodb.AttributeType.STRING,
+            ),
+            billing_mode=dynamodb.BillingMode.PAY_PER_REQUEST,
+            encryption=dynamodb.TableEncryption.DEFAULT,
+            time_to_live_attribute="expires_at",
+            removal_policy=RemovalPolicy.RETAIN,
+        )
+
+        pending_table.add_global_secondary_index(
+            index_name="status-created_at-index",
+            partition_key=dynamodb.Attribute(
+                name="status",
+                type=dynamodb.AttributeType.STRING,
+            ),
+            sort_key=dynamodb.Attribute(
+                name="created_at",
+                type=dynamodb.AttributeType.STRING,
+            ),
+            projection_type=dynamodb.ProjectionType.ALL,
+        )
+
         # 3. Lambda A: Slack投稿監視 (app_inspect)
         # -----------------------------
         lambda_a = _lambda.DockerImageFunction(
@@ -207,6 +236,7 @@ class InfraStack(Stack):
                 "DETECTION_MODE": detection_mode.value_as_string,
                 "MIN_SEVERITY_TO_ALERT": min_severity_to_alert.value_as_string,
                 "USE_MOCK_OPENAI": "false",
+                "PENDING_MODERATION_TABLE_NAME": pending_table.table_name,
             },
         )
 
@@ -216,6 +246,24 @@ class InfraStack(Stack):
         )
 
         # -----------------------------
+        # O-4: Lambda Aのみ保留テーブルを読み書き可能にする
+        # O-4: 保留ストアで使用するDynamoDB操作のみ許可
+        lambda_a.add_to_role_policy(
+            iam.PolicyStatement(
+                actions=[
+                    "dynamodb:GetItem",
+                    "dynamodb:PutItem",
+                    "dynamodb:UpdateItem",
+                    "dynamodb:Scan",
+                    "dynamodb:Query",
+                ],
+                resources=[
+                    pending_table.table_arn,
+                    f"{pending_table.table_arn}/index/*",
+                ],
+            )
+        )
+
         # 4. Lambda B: アラート対応 (app_alert)
         # -----------------------------
         lambda_b = _lambda.DockerImageFunction(

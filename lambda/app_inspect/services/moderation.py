@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Any, Optional
 from openai import OpenAI
 from .models import ModerationResult, normalize_result
 from .violation_detector import ViolationDetector
@@ -15,10 +15,12 @@ def _confidence_to_severity(confidence: float) -> str:
 
 
 def run_moderation(
-    client: OpenAI,
+    client: Optional[OpenAI],
     model: str,
     message_text: str,
     extra_articles: Optional[list] = None,
+    bedrock_client: Optional[Any] = None,
+    bedrock_model_id: Optional[str] = None,
 ) -> ModerationResult:
     """違反検出: 全条文 (articles.json + extra_articles) を LLM に渡して判定。
 
@@ -26,14 +28,25 @@ def run_moderation(
     紐付いた条文) を想定。
     """
     try:
-        detector = ViolationDetector(
-            openai_client=client,
-            judge_model=model,
-        )
+        detector_kwargs = {
+            "openai_client": client,
+            "judge_model": model,
+        }
+        if bedrock_client is not None:
+            detector_kwargs["bedrock_client"] = bedrock_client
+        if bedrock_model_id is not None:
+            detector_kwargs["bedrock_model_id"] = bedrock_model_id
+        detector = ViolationDetector(**detector_kwargs)
         result = detector.detect(message_text, extra_articles=extra_articles)
 
+        failed = result.reason.startswith("LLM判定エラー:")
         return normalize_result({
             "is_violation": result.is_violation,
+            "status": (
+                "error" if failed
+                else "violation" if result.is_violation
+                else "safe"
+            ),
             "severity": _confidence_to_severity(result.confidence),
             "categories": [result.category] if result.category else [],
             "rationale": result.reason,
@@ -46,6 +59,7 @@ def run_moderation(
         print(f"Detection error: {e}")
         return normalize_result({
             "is_violation": False,
+            "status": "error",
             "rationale": f"Error: {e}",
             "method": None,
         })

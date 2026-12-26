@@ -116,15 +116,19 @@ class ViolationDetector:
         judge_model: str,
         articles_path: Optional[str] = None,
         detection_mode: Optional[str] = None,
+        bedrock_client=None,
+        bedrock_model_id: Optional[str] = None,
     ):
         self.client = openai_client
         self.judge_model = judge_model
+        self.bedrock_client = bedrock_client
+        self.bedrock_model_id = bedrock_model_id
 
         mode_raw = detection_mode if detection_mode is not None else os.environ.get("DETECTION_MODE")
         mode = mode_raw.strip().lower() if mode_raw else ""
         if not mode:
             mode = "auto"
-        elif mode not in ("auto", "llm_score", "decisions", "luna"):
+        elif mode not in ("auto", "llm_score", "decisions", "luna", "bedrock", "bedrock_guided", "bedrock_guided_v2", "bedrock_guided_v3", "bedrock_guided_v4", "bedrock_guided_v5", "bedrock_guided_o2"):
             logger.warning("Unknown detection mode '%s', falling back to 'auto'", mode_raw)
             mode = "auto"
 
@@ -178,6 +182,27 @@ class ViolationDetector:
                 logger.warning("Decisions API failed, falling back to chat completions: %s", e)
                 result = self._judge_by_chat_pipeline(text, articles)
                 method = "LLM-fallback"
+        elif self.detection_mode == "bedrock":
+            result = self._judge_by_bedrock(text, articles)
+            method = "Bedrock"
+        elif self.detection_mode == "bedrock_guided":
+            result = self._judge_by_bedrock_guided(text, articles)
+            method = "Bedrock-guided"
+        elif self.detection_mode == "bedrock_guided_v2":
+            result = self._judge_by_bedrock_guided_v2(text, articles)
+            method = "Bedrock-guided-v2"
+        elif self.detection_mode == "bedrock_guided_v3":
+            result = self._judge_by_bedrock_guided_v3(text, articles)
+            method = "Bedrock-guided-v3"
+        elif self.detection_mode == "bedrock_guided_v4":
+            result = self._judge_by_bedrock_guided_v4(text, articles)
+            method = "Bedrock-guided-v4"
+        elif self.detection_mode == "bedrock_guided_v5":
+            result = self._judge_by_bedrock_guided_v5(text, articles)
+            method = "Bedrock-guided-v5"
+        elif self.detection_mode == "bedrock_guided_o2":
+            result = self._judge_by_bedrock_guided_o2(text, articles)
+            method = "Bedrock-guided-o2"
         elif self.detection_mode == "luna":
             result = self._judge_by_chat_pipeline(text, articles)
             method = "Luna"
@@ -230,6 +255,185 @@ class ViolationDetector:
             s = self._article_id_by_title[s]
 
         return s
+
+    def _judge_by_bedrock(self, text: str, articles: list, prompt_override: Optional[str] = None) -> dict:
+        if self.bedrock_client is None:
+            raise ValueError("bedrock_client is required")
+        if not self.bedrock_model_id:
+            raise ValueError("bedrock_model_id is required")
+
+        article_ids = [a["id"] for a in articles]
+        articles_text = _articles_text(articles)
+        prompt = (
+            "投稿が規約違反か判定してください。\n"
+            f"規約:\n{articles_text}\n\n"
+            f"投稿:\n{text}\n\n"
+            "JSONのみを返してください。形式: "
+            '{"decision":"warn または safe","article_id":"規約IDまたはnull",'
+            '"reason":"判定理由"}'
+        )
+
+        if prompt_override is not None:
+            prompt = prompt_override
+        try:
+            resp = self.bedrock_client.converse(
+                modelId=self.bedrock_model_id,
+                messages=[{
+                    "role": "user",
+                    "content": [{"text": prompt}],
+                }],
+                inferenceConfig={
+                    "temperature": 0,
+                    "maxTokens": 512,
+                },
+            )
+            content = resp["output"]["message"]["content"][0]["text"].strip()
+            if content.startswith("```"):
+                content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content).strip()
+            data = json.loads(content)
+            if data.get("decision") not in ("warn", "safe"):
+                raise ValueError("Invalid Bedrock decision")
+
+            if not isinstance(data.get("reason"), str) or not data["reason"].strip():
+                raise ValueError("Invalid Bedrock reason")
+            is_warn = data.get("decision") == "warn"
+            article_id = (
+                self._normalize_article_id(data.get("article_id"))
+                if is_warn else None
+            )
+            if is_warn and article_id not in article_ids:
+                raise ValueError("Invalid Bedrock article_id")
+
+            return {
+                "is_violation": is_warn,
+                "confidence": 0.8 if is_warn else 0.2,
+                "article_id": article_id,
+                "reason": f"[bedrock] {data.get('reason', '')}",
+            }
+        except Exception as e:
+            return {
+                "is_violation": False,
+                "confidence": 0.0,
+                "article_id": None,
+                "category": None,
+                "reason": f"LLM判定エラー: {e}",
+            }
+
+    def _judge_by_bedrock_guided(self, text: str, articles: list) -> dict:
+        template = _load_prompt("judge_decision.txt")
+        prompt = _render_template(
+            template, articles_text=_articles_text(articles)
+        ).replace(_DECISION_TEXT_PLACEHOLDER, text)
+        prompt += "\n" + _load_prompt("article_guide.txt")
+        prompt += (
+            "\nJSONのみを返してください。"
+            '形式: {"decision":"warn または safe",'
+            '"article_id":"規約IDまたはnull","reason":"判定理由"}'
+            "\nsafeの場合、article_idはnullにしてください。"
+        )
+        return self._judge_by_bedrock(
+            text, articles, prompt_override=prompt
+        )
+
+    def _judge_by_bedrock_guided_v2(self, text: str, articles: list) -> dict:
+        template = _load_prompt("judge_decision.txt")
+        prompt = _render_template(
+            template, articles_text=_articles_text(articles)
+        ).replace(_DECISION_TEXT_PLACEHOLDER, text)
+        prompt += "\n" + _load_prompt("article_guide.txt")
+        prompt += "\n" + _load_prompt("judge_decision_v2_addendum.txt")
+        prompt += (
+            "\nJSONのみを返してください。"
+            '形式: {"decision":"warn または safe",'
+            '"article_id":"規約IDまたはnull","reason":"判定理由"}'
+            "\nsafeの場合、article_idはnullにしてください。"
+        )
+        return self._judge_by_bedrock(
+            text, articles, prompt_override=prompt
+        )
+
+    def _judge_by_bedrock_guided_v3(self, text: str, articles: list) -> dict:
+        template = _load_prompt("judge_decision.txt")
+        prompt = _render_template(
+            template, articles_text=_articles_text(articles)
+        ).replace(_DECISION_TEXT_PLACEHOLDER, text)
+        prompt += "\n" + _load_prompt("article_guide.txt")
+        prompt += "\n" + _load_prompt("judge_decision_v2_addendum.txt")
+        prompt += "\n" + _load_prompt("judge_decision_v3_addendum.txt")
+        prompt += (
+            "\nJSONのみを返してください。"
+            '形式: {"decision":"warn または safe",'
+            '"article_id":"規約IDまたはnull","reason":"判定理由"}'
+            "\nsafeの場合、article_idはnullにしてください。"
+        )
+        return self._judge_by_bedrock(
+            text, articles, prompt_override=prompt
+        )
+
+    def _judge_by_bedrock_guided_v4(
+        self, text: str, articles: list
+    ) -> dict:
+        template = _load_prompt("judge_decision.txt")
+        prompt = _render_template(
+            template, articles_text=_articles_text(articles)
+        ).replace(_DECISION_TEXT_PLACEHOLDER, text)
+
+        prompt += "\n" + _load_prompt("article_guide.txt")
+        prompt += "\n" + _load_prompt(
+            "judge_decision_v4_addendum.txt"
+        )
+        prompt += (
+            "\nJSONのみを返してください。"
+            '形式: {"decision":"warn または safe",'
+            '"article_id":"規約IDまたはnull",'
+            '"reason":"判定理由"}'
+            "\nsafeの場合、article_idはnullにしてください。"
+        )
+
+        return self._judge_by_bedrock(
+            text, articles, prompt_override=prompt
+        )
+
+    def _judge_by_bedrock_guided_v5(
+        self, text: str, articles: list
+    ) -> dict:
+        template = _load_prompt("judge_decision.txt")
+        prompt = _render_template(
+            template, articles_text=_articles_text(articles)
+        ).replace(_DECISION_TEXT_PLACEHOLDER, text)
+
+        prompt += "\n" + _load_prompt("article_guide.txt")
+        prompt += "\n" + _load_prompt(
+            "judge_decision_v5_addendum.txt"
+        )
+        prompt += (
+            "\nJSONのみを返してください。"
+            '形式: {"decision":"warn または safe",'
+            '"article_id":"規約IDまたはnull",'
+            '"reason":"判定理由"}'
+            "\nsafeの場合、article_idはnullにしてください。"
+        )
+
+        return self._judge_by_bedrock(
+            text, articles, prompt_override=prompt
+        )
+
+    def _judge_by_bedrock_guided_o2(self, text: str, articles: list) -> dict:
+        template = _load_prompt("judge_decision.txt")
+        prompt = _render_template(
+            template, articles_text=_articles_text(articles)
+        ).replace(_DECISION_TEXT_PLACEHOLDER, text)
+        prompt += "\n" + _load_prompt("article_guide.txt")
+        prompt += "\n" + _load_prompt("article_guide_o2_addendum.txt")
+        prompt += (
+            "\nJSONのみを返してください。"
+            '形式: {"decision":"warn または safe",'
+            '"article_id":"規約IDまたはnull","reason":"判定理由"}'
+            "\nsafeの場合、article_idはnullにしてください。"
+        )
+        return self._judge_by_bedrock(
+            text, articles, prompt_override=prompt
+        )
 
     def _judge_by_llm(self, text: str, articles: list) -> dict:
         articles_text = _articles_text(articles)

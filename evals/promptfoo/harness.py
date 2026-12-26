@@ -27,12 +27,13 @@ REPO = Path(__file__).resolve().parents[2]
 if str(REPO / "lambda") not in sys.path:
     sys.path.insert(0, str(REPO / "lambda"))
 
+import boto3 # noqa: E402
 import requests  # noqa: E402
 from openai import OpenAI  # noqa: E402
 
 import app_inspect.services.violation_detector as vd  # noqa: E402
 
-MODELS = {"decisions": "gpt-6-luna", "luna": "gpt-6-luna", "llm_score": "gpt-4o-mini"}
+MODELS = {"decisions": "gpt-6-luna", "luna": "gpt-6-luna", "llm_score": "gpt-4o-mini", "bedrock": "amazon.nova-lite-v1:0", "bedrock_guided": "amazon.nova-lite-v1:0", "bedrock_guided_v2": "amazon.nova-lite-v1:0", "bedrock_guided_v3": "amazon.nova-lite-v1:0", "bedrock_guided_v4": "amazon.nova-lite-v1:0", "bedrock_guided_v5": "amazon.nova-lite-v1:0", "bedrock_guided_o2": "amazon.nova-lite-v1:0"}
 ERROR_PREFIX = "LLM判定エラー"
 TRANSIENT_STATUS = {429, 500, 502, 503, 504}
 RETRY_WAIT_SEC = 3.0
@@ -40,6 +41,9 @@ MAX_TRANSIENT_RETRIES = 3
 
 # USD / 100 万トークン（docs/research/20261013_detection_model_migration.md の 6.2）
 PRICES = {
+    ("bedrock", "amazon.nova-lite-v1:0"): {
+        "in": 0.06, "cached": 0.015, "out": 0.24,
+    },
     ("decisions", "gpt-6-luna"): {"in": 0.10, "cached": 0.10, "out": 0.0},
     ("chat", "gpt-6-luna"): {"in": 0.10, "cached": 0.01, "out": 0.50},
     ("chat", "gpt-4o-mini"): {"in": 0.15, "cached": 0.075, "out": 0.60},
@@ -81,6 +85,27 @@ class RecordingClient:
         self.api_key = real.api_key
         self.chat = _Chat(real.chat)
 
+
+
+class RecordingBedrockClient:
+    """Bedrock Runtime の converse 呼出しと使用量を記録する。"""
+
+    def __init__(self, real):
+        self._real = real
+
+    def converse(self, **kw):
+        t0 = time.time()
+        resp = self._real.converse(**kw)
+        usage = resp.get("usage", {}) or {}
+        _calls().append({
+            "api": "bedrock",
+            "model": kw.get("modelId"),
+            "in": usage.get("inputTokens", 0) or 0,
+            "cached": usage.get("cacheReadInputTokens", 0) or 0,
+            "out": usage.get("outputTokens", 0) or 0,
+            "sec": round(time.time() - t0, 3),
+        })
+        return resp
 
 _real_post = requests.post
 
@@ -173,6 +198,25 @@ def get_client(prompts_from_head: bool = False) -> RecordingClient:
     return _client
 
 
+
+_bedrock_client = None
+_bedrock_client_lock = threading.Lock()
+
+
+def get_bedrock_client(prompts_from_head: bool = False) -> RecordingBedrockClient:
+    global _bedrock_client
+    with _bedrock_client_lock:
+        if _bedrock_client is None:
+            install_patches(prompts_from_head)
+            region = (
+                os.environ.get("AWS_REGION")
+                or os.environ.get("AWS_DEFAULT_REGION")
+                or "us-east-1"
+            )
+            real = boto3.client("bedrock-runtime", region_name=region)
+            _bedrock_client = RecordingBedrockClient(real)
+        return _bedrock_client
+
 def cost_of(calls: list[dict]) -> float:
     total = 0.0
     for c in calls:
@@ -188,12 +232,23 @@ def detect(text: str, mode: str = "decisions", model: str | None = None, retries
            prompts_from_head: bool = False) -> dict:
     """本番の ViolationDetector で 1 投稿を判定し、評価用の結果を返す（判定の失敗は error に入る）"""
     model = model or MODELS[mode]
-    client = get_client(prompts_from_head)
+    if mode in ("bedrock", "bedrock_guided", "bedrock_guided_v2", "bedrock_guided_v3", "bedrock_guided_v4", "bedrock_guided_v5", "bedrock_guided_o2"):
+        client = None
+        bedrock_client = get_bedrock_client(prompts_from_head)
+    else:
+        client = get_client(prompts_from_head)
+        bedrock_client = None
     last_err = ""
     calls: list = []
     for attempt in range(retries + 1):
         _tl.calls = []
-        det = vd.ViolationDetector(openai_client=client, judge_model=model, detection_mode=mode)
+        det = vd.ViolationDetector(
+            openai_client=client,
+            judge_model=model,
+            detection_mode=mode,
+            bedrock_client=bedrock_client,
+            bedrock_model_id=model if mode in ("bedrock", "bedrock_guided", "bedrock_guided_v2", "bedrock_guided_v3", "bedrock_guided_v4", "bedrock_guided_v5", "bedrock_guided_o2") else None,
+        )
         t0 = time.time()
         try:
             res = det.detect(text)
@@ -204,12 +259,14 @@ def detect(text: str, mode: str = "decisions", model: str | None = None, retries
         calls = list(_tl.calls)
         if res.reason.startswith(ERROR_PREFIX):
             last_err = res.reason[:300]
+            if mode == "bedrock" and "Too many tokens per day" in last_err:
+                break
             continue
         dec = next((c for c in calls if c.get("api") == "decisions" and c.get("status") == 200), {})
         return {"error": None, "is_violation": bool(res.is_violation), "article_id": res.article_id,
-                "confidence": res.confidence, "method": res.method, "latency_sec": sec,
+                "confidence": res.confidence, "method": res.method, "reason": res.reason, "latency_sec": sec,
                 "attempts": attempt + 1, "p_warn": dec.get("p_warn"), "article_top3": dec.get("article_top3"),
                 "calls": calls, "cost_usd": round(cost_of(calls), 7)}
     return {"error": last_err, "is_violation": None, "article_id": None, "confidence": None, "method": None,
-            "latency_sec": None, "attempts": retries + 1, "p_warn": None, "article_top3": None,
+            "latency_sec": None, "attempts": attempt + 1, "p_warn": None, "article_top3": None,
             "calls": calls, "cost_usd": round(cost_of(calls), 7)}

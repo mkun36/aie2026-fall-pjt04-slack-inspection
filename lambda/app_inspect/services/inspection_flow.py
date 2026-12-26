@@ -10,8 +10,10 @@ from ..components.slack_notifier import (
     send_edit_closed_reply,
     send_edit_still_violation_reply,
     send_new_violation_alert,
+    send_moderation_failure_alert,
 )
 from .models import InspectEvent, ModerationResult, severity_rank
+from .pending_moderation import PendingModeration, PendingModerationStore
 from .violation_transition import decide_edit_transition
 
 
@@ -158,6 +160,87 @@ def _create_violation_record_and_alert(
     return {"statusCode": 200, "body": "ok"}
 
 
+
+
+def _save_moderation_pending(
+    *,
+    context: Any,
+    inspect_event: InspectEvent,
+    result: ModerationResult,
+    pending_store: PendingModerationStore | None,
+) -> bool | None:
+    """保留保存。
+
+    True: 新規保存
+    False: 重複
+    None: 保存不可・未設定・保存失敗
+    """
+    if pending_store is None:
+        return None
+
+    if not all((
+        inspect_event.team_id,
+        inspect_event.channel_id,
+        inspect_event.message_ts,
+        inspect_event.event_ts,
+    )):
+        log_error(
+            context,
+            action="pending_identifiers_missing",
+            error=ValueError("Missing stable Slack event identifiers"),
+        )
+        return None
+
+    item = PendingModeration(
+        team_id=inspect_event.team_id,
+        channel_id=inspect_event.channel_id,
+        message_ts=inspect_event.message_ts,
+        event_ts=inspect_event.event_ts,
+        event_kind=inspect_event.kind,
+        reason=result.rationale[:800],
+    )
+
+    try:
+        created = pending_store.save_pending(item)
+        log_info(
+            context,
+            action="pending_saved" if created else "pending_duplicate",
+            result="success",
+        )
+        return created
+    except Exception as e:
+        log_error(
+            context,
+            action="pending_save_failed",
+            error=e,
+        )
+        return None
+
+def _notify_moderation_failure(
+    *,
+    context: Any,
+    cfg: Any,
+    inspect_event: InspectEvent,
+    slack_client: Any,
+) -> None:
+    try:
+        send_moderation_failure_alert(
+            slack_client=slack_client,
+            cfg=cfg,
+            inspect_event=inspect_event,
+        )
+        log_info(
+            context,
+            action="moderation_failure_alert_sent",
+            result="success",
+        )
+    except Exception as e:
+        log_error(
+            context,
+            action="moderation_failure_alert_failed",
+            error=e,
+        )
+
 def handle_new_message(
     *,
     context: Any,
@@ -166,8 +249,30 @@ def handle_new_message(
     slack_client: Any,
     notion: NotionClient,
     moderate_text: Callable[[str], ModerationResult],
+    pending_store: PendingModerationStore | None = None,
 ) -> dict:
     result = moderate_text(inspect_event.text)
+
+    if result.status == "error":
+        log_error(
+            context,
+            action="moderation_failed",
+            error=RuntimeError(result.rationale),
+        )
+        save_result = _save_moderation_pending(
+            context=context,
+            inspect_event=inspect_event,
+            result=result,
+            pending_store=pending_store,
+        )
+        if save_result is not False:
+            _notify_moderation_failure(
+                context=context,
+                cfg=cfg,
+                inspect_event=inspect_event,
+                slack_client=slack_client,
+            )
+        return {"statusCode": 200, "body": "moderation_pending"}
 
     if not result.is_violation or severity_rank(result.severity) < severity_rank(cfg.min_severity_to_alert):
         log_info(context, action="judge", result="not_violation")
@@ -195,8 +300,30 @@ def handle_edited_message(
     slack_client: Any,
     notion: NotionClient,
     moderate_text: Callable[[str], ModerationResult],
+    pending_store: PendingModerationStore | None = None,
 ) -> dict:
     result = moderate_text(inspect_event.text)
+    if result.status == "error":
+        log_error(
+            context,
+            action="moderation_failed_on_edit",
+            error=RuntimeError(result.rationale),
+        )
+        save_result = _save_moderation_pending(
+            context=context,
+            inspect_event=inspect_event,
+            result=result,
+            pending_store=pending_store,
+        )
+        if save_result is not False:
+            _notify_moderation_failure(
+                context=context,
+                cfg=cfg,
+                inspect_event=inspect_event,
+                slack_client=slack_client,
+            )
+        return {"statusCode": 200, "body": "moderation_pending"}
+
     existing_page = notion.find_violation_by_message_ts(inspect_event.message_ts)
 
     decision = decide_edit_transition(

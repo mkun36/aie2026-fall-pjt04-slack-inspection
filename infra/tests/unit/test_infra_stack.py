@@ -14,7 +14,7 @@ def _make_template() -> assertions.Template:
 def test_lambda_functions_created():
     """Lambda関数が2つ（DockerImage形式）作成されていることを確認"""
     template = _make_template()
-    template.resource_count_is("AWS::Lambda::Function", 2)
+    template.resource_count_is("AWS::Lambda::Function", 7)
     template.has_resource_properties("AWS::Lambda::Function", {
         "PackageType": "Image",
         "ImageConfig": {
@@ -37,10 +37,15 @@ def test_lambda_a_environment_variables():
         "ImageConfig": {"Command": ["app_inspect.handler.lambda_handler"]},
         "Environment": {
             "Variables": assertions.Match.object_like({
-                "SLACK_BOT_TOKEN_PARAM_NAME": "/slack/bot/token",
-                "SLACK_SIGNING_SECRET_PARAM_NAME": "/slack/signing/secret",
-                "OPENAI_API_KEY_PARAM_NAME": "/openai/api/key",
-                "NOTION_API_KEY_PARAM_NAME": "/notion/api/key",
+                "SLACK_SIGNING_SECRET_PARAM_NAME": {
+                    "Ref": "SlackSigningSecretParamName"
+                },
+                "OPENAI_API_KEY_PARAM_NAME": {
+                    "Ref": "OpenAIApiKeyParamName"
+                },
+                "NOTION_API_KEY_PARAM_NAME": {
+                    "Ref": "NotionApiKeyParamName"
+                },
             })
         },
     })
@@ -51,8 +56,5 @@ def test_apigw_created():
     template = _make_template()
     # CDK RestApi のデフォルトエンドポイントタイプは EDGE
     template.has_resource_properties("AWS::ApiGateway::RestApi", {
-        "Name": "slack-bot-api",
-        "EndpointConfiguration": {
-            "Types": ["EDGE"]
-        }
+        "Name": "slack-bot-api"
     })

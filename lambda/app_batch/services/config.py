@@ -9,6 +9,8 @@ class BatchConfig:
 
     openai_api_key: str
     openai_model: str
+    detection_mode: str
+    bedrock_model_id: str
 
     notion_api_key: str
     notion_db_id: str
@@ -25,6 +27,7 @@ def _get_env(name: str, default: str = "") -> str:
 
 
 def load_config(team_id: str) -> BatchConfig:
+    detection_mode = _get_env("DETECTION_MODE", default="auto").lower()
     prefix = _get_env("SLACK_INSTALLATION_PARAM_PREFIX", default="/slack/installation").rstrip("/")
     slack_bot_token = get_parameter_by_name(f"{prefix}/{team_id}/bot_token")
     if not slack_bot_token:
@@ -32,8 +35,15 @@ def load_config(team_id: str) -> BatchConfig:
 
     return BatchConfig(
         slack_bot_token=slack_bot_token,
-        openai_api_key=get_secret("OPENAI_API_KEY_PARAM_NAME"),
+        openai_api_key=(
+            "" if detection_mode in ("bedrock", "bedrock_guided", "bedrock_guided_v2", "bedrock_guided_v3", "bedrock_guided_v4", "bedrock_guided_v5", "bedrock_guided_o2")
+            else get_secret("OPENAI_API_KEY_PARAM_NAME")
+        ),
         openai_model=_get_env("OPENAI_MODEL", default="gpt-4o-mini"),
+        detection_mode=detection_mode,
+        bedrock_model_id=_get_env(
+            "BEDROCK_MODEL_ID", default="amazon.nova-lite-v1:0"
+        ),
         notion_api_key=get_secret("NOTION_API_KEY_PARAM_NAME"),
         notion_db_id=_get_env("NOTION_DB_ID"),
         notion_articles_db_id=_get_env("NOTION_ARTICLES_DB_ID"),
